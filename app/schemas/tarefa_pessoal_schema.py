@@ -7,7 +7,7 @@ status de tarefas pertencentes a um usuário.
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.partial import PartialUpdate
 
@@ -39,13 +39,17 @@ class TarefaPessoalResponse(BaseModel):
     # Usuário dono da tarefa.
     usuario_id: int
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: ``class Config`` migrado para ``model_config``.
+    # Continua aceitando objetos ORM (``TarefaPessoal``) na resposta, sem
+    # gerar aviso de configuração obsoleta.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TarefaPessoalUpdate(PartialUpdate):
     """Payload de atualização parcial de uma tarefa pessoal."""
+
+    # Descrição e prazo são nullable; título e status permanecem obrigatórios.
+    campos_limpaveis = frozenset({"descricao", "data_limite"})
 
     titulo: Optional[str] = Field(default=None, min_length=3, max_length=150)
     descricao: Optional[str] = Field(default=None, max_length=500)

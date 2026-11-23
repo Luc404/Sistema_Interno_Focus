@@ -8,7 +8,7 @@ início e do vínculo com os participantes.
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.partial import PartialUpdate
 # Schema resumido de usuário usado para representar os participantes.
@@ -57,9 +57,10 @@ class ReuniaoResponse(BaseModel):
     # Participantes expandidos como resumos de usuário.
     participantes: list[UsuarioResumo] = []
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: configuração agora declarada via ``model_config``.
+    # Mantém a conversão de objetos ``Reuniao`` (inclusive a lista de
+    # participantes) em ``ReuniaoResponse`` sem avisos de depreciação.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ReuniaoUpdate(PartialUpdate):
@@ -69,6 +70,10 @@ class ReuniaoUpdate(PartialUpdate):
     aqui porque pode ser aplicada na camada de serviço após combinar os
     valores enviados com os já existentes.
     """
+
+    # Descrição e link são nullable; datas, título e participantes não podem
+    # ser anulados (a relação many-to-many usa lista vazia para "limpar").
+    campos_limpaveis = frozenset({"descricao", "link_reuniao"})
 
     titulo: Optional[str] = Field(default=None, min_length=3, max_length=150)
     descricao: Optional[str] = Field(default=None, max_length=500)

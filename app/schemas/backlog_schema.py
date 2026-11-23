@@ -8,7 +8,7 @@ status de um item de backlog.
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.partial import PartialUpdate
 
@@ -53,9 +53,10 @@ class BacklogResponse(BaseModel):
     # Usuário que criou o item (obrigatório na resposta).
     autor_id: int
 
-    class Config:
-        # Permite montar o schema a partir de instâncias ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: substitui o legado ``class Config``.
+    # ``ConfigDict(from_attributes=True`` preserva a conversão de instâncias
+    # ``ItemBacklog`` em ``BacklogResponse`` sem avisos de depreciação.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class BacklogUpdate(PartialUpdate):
@@ -64,6 +65,10 @@ class BacklogUpdate(PartialUpdate):
     Todos os campos são opcionais; a exigência de ao menos um campo é
     herdada de ``PartialUpdate``.
     """
+
+    # ``descricao`` e ``setor_id`` são nullable no banco. Os demais campos
+    # opcionais só são opcionais no PATCH (não devem ser enviados como None).
+    campos_limpaveis = frozenset({"descricao", "setor_id"})
 
     titulo: Optional[str] = Field(default=None, min_length=3, max_length=150)
     descricao: Optional[str] = Field(default=None, max_length=500)

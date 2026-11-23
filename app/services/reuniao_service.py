@@ -106,6 +106,33 @@ def listar_proximas(db: Session, limite: int = 5) -> list[Reuniao]:
     )
 
 
+def _validar_periodo(inicio: datetime, fim: datetime) -> None:
+    """Garante que o fim da reunião seja posterior ao início.
+
+    A validação vive no serviço para proteger também chamadas feitas fora do
+    FastAPI (por exemplo, rotinas internas ou scripts), que não passam pelo
+    ``model_validator`` de ``ReuniaoCreate``. Nas requisições HTTP normais o
+    schema ainda valida primeiro e devolve 422; aqui o erro é 400 para quem
+    chama o serviço diretamente.
+
+    Args:
+        inicio: Data/hora de início da reunião.
+        fim: Data/hora de fim da reunião.
+
+    Returns:
+        ``None`` quando o intervalo é válido.
+
+    Raises:
+        HTTPException: 400 quando ``fim`` é igual ou anterior a ``inicio``.
+    """
+    # Intervalo de ponto único ou invertido não representa uma reunião válida.
+    if fim <= inicio:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A data/hora de fim deve ser posterior à de início",
+        )
+
+
 def _buscar_participantes(db: Session, ids: list[int]) -> list[Usuario]:
     """Carrega os usuários participantes a partir de uma lista de IDs.
 
@@ -198,9 +225,12 @@ def criar_reuniao(db: Session, reuniao: ReuniaoCreate, criador_id: int) -> Reuni
         A reunião persistida e recarregada do banco.
 
     Raises:
-        HTTPException: 404 para participante inexistente e 409 para conflito
-            de horário.
+        HTTPException: 400 quando o fim não é posterior ao início, 404 para
+            participante inexistente e 409 para conflito de horário.
     """
+    # Revalida o intervalo na camada de serviço (o schema já faz o mesmo nas
+    # requisições HTTP, mas esta checagem cobre chamadas internas diretas).
+    _validar_periodo(reuniao.data_hora_inicio, reuniao.data_hora_fim)
     # Valida e carrega os usuários participantes informados.
     participantes = _buscar_participantes(db, reuniao.participantes_ids)
     # O criador também ocupa o horário, então entra na checagem de conflito.
@@ -243,11 +273,9 @@ def atualizar_reuniao(db: Session, db_reuniao: Reuniao, dados: dict) -> Reuniao:
     # Usa os novos horários quando enviados ou mantém os atuais.
     inicio = dados.get("data_hora_inicio", db_reuniao.data_hora_inicio)
     fim = dados.get("data_hora_fim", db_reuniao.data_hora_fim)
-    if fim <= inicio:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A data/hora de fim deve ser posterior à de início",
-        )
+    # Usa o helper compartilhado com a criação: combina os horários enviados
+    # com os já persistidos antes de qualquer verificação de conflito.
+    _validar_periodo(inicio, fim)
 
     if participantes_ids is not None:
         # Lista de participantes foi alterada: recarrega e substitui a relação.

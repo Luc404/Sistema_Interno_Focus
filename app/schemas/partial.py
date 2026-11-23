@@ -8,6 +8,17 @@ comuns a qualquer edição parcial:
    permitindo que o cliente "limpe" um campo opcional enviando ``""``.
 2. Ao menos um campo precisa ser informado na requisição; caso contrário
    a validação falha com erro, evitando atualizações vazias.
+
+Campo "limpável" x campo apenas opcional
+----------------------------------------
+Nem todo campo opcional do Pydantic pode ser gravado como NULL no banco.
+Por exemplo, ``status`` e ``tipo`` são opcionais no payload de PATCH apenas
+porque não precisam ser reenviados, mas as colunas são ``NOT NULL``. Para
+evitar que ``{"status": null}` gere um erro de integridade no banco, cada
+schema declara em ``campos_limpaveis`` somente os campos que realmente
+aceitam NULL. O validador abaixo usa essa lista para aceitar um ``None``
+explícito como uma edição válida e, ao mesmo tempo, continuar rejeitando
+payloads vazios ou a limpeza de campos obrigatórios.
 """
 
 from typing import ClassVar
@@ -36,8 +47,10 @@ class PartialUpdate(BaseModel):
     # Conjunto de nomes de campos que podem ser explicitamente "limpos"
     # (definidos como ``None``) sem que isso conte como ausência de dados.
     # É uma ClassVar porque pertence à classe, não a cada instância, e não
-    # deve fazer parte do schema de entrada/saída. Subclasses podem
-    # sobrescrevê-la, por exemplo: ``campos_limpaveis = frozenset({"descricao"})``.
+    # deve fazer parte do schema de entrada/saída. O padrão vazio preserva a
+    # regra antiga: nenhum campo é limpável até a subclasse optar por isso.
+    # Cada schema ``*Update`` declara aqui só as colunas nullable do modelo,
+    # por exemplo: ``campos_limpaveis = frozenset({"descricao"})``.
     campos_limpaveis: ClassVar[frozenset[str]] = frozenset()
 
     @field_validator("*", mode="before")
@@ -58,34 +71,40 @@ class PartialUpdate(BaseModel):
 
     @model_validator(mode="after")
     def ao_menos_um_campo(self):
-        """Garante que ao menos um campo foi enviado para atualização.
+        """Garante que ao menos uma edição útil foi enviada.
 
-        Roda após a validação dos campos. Considera válido o payload que:
+        Roda após a validação dos campos e usa ``model_fields_set`` (somente
+        os nomes que vieram no JSON) em vez de ``model_dump()`` (que traz
+        também os defaults). São considerados válidos:
 
-        - tenha algum campo com valor diferente de ``None`` (ignorando os
-          campos listados em ``campos_limpaveis``); ou
-        - tenha enviado explicitamente um campo "limpável" (mesmo que o
-          valor final seja ``None``), usando ``model_fields_set`` para
-          saber o que veio na requisição.
+        - um campo enviado com valor diferente de ``None`` — inclusive um
+          campo limpável preenchido, que nada mais é que uma edição normal;
+        - um campo declarado em ``campos_limpaveis`` enviado como ``None`` —
+          seja literalmente ``null``, seja ``""`` após a conversão feita por
+          ``vazio_para_none``.
+
+        Campos opcionais que não estão em ``campos_limpaveis`` (por exemplo
+        ``status``) continuam sem poder ser limpos: enviá-los como ``None``
+        não conta como edição e o payload é rejeitado por aqui, antes de
+        chegar ao banco e violar um ``NOT NULL``.
         """
-        # ``model_dump()`` gera um dicionário com os valores já validados.
-        valores = self.model_dump()
+        campos_enviados = self.model_fields_set
 
-        # Primeiro caso: existe algum campo "normal" com valor preenchido.
-        # Campos em ``campos_limpaveis`` são ignorados aqui porque o valor
-        # ``None`` neles é intencional e não deve contar como preenchimento.
+        # Primeiro caso: algum campo foi preenchido com um valor efetivo.
+        # Lemos o atributo validado para não confundir "não enviado" com
+        # "enviado com valor".
+        if any(getattr(self, campo) is not None for campo in campos_enviados):
+            return self
+
+        # Segundo caso: ao menos um campo limpável foi enviado vazio. A
+        # interseção garante que o campo veio na requisição e que o valor
+        # final é None; campos não limpáveis não são aceitos aqui.
         if any(
-            valor is not None
-            for campo, valor in valores.items()
-            if campo not in self.campos_limpaveis
+            campo in self.campos_limpaveis and getattr(self, campo) is None
+            for campo in campos_enviados
         ):
             return self
 
-        # Segundo caso: o cliente enviou ao menos um campo "limpável".
-        # ``model_fields_set`` contém os nomes dos campos recebidos, então a
-        # interseção indica se algum deles foi informado (mesmo como None).
-        if self.campos_limpaveis & self.model_fields_set:
-            return self
-
-        # Nenhum campo útil foi enviado: rejeita o payload vazio.
+        # Nenhum campo útil foi enviado: rejeita o payload vazio (ou um
+        # payload que só tenta anular campos obrigatórios).
         raise ValueError("Envie ao menos um campo para editar")

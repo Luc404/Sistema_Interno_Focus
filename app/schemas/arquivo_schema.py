@@ -8,7 +8,7 @@ armazenamento, tamanho e vínculos com categoria, pasta e usuário.
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.partial import PartialUpdate
 
@@ -52,10 +52,11 @@ class ArquivoResponse(BaseModel):
     # Usuário que fez o upload (obrigatório na resposta).
     usuario_id: int
 
-    class Config:
-        # Permite construir o schema diretamente a partir de objetos ORM
-        # (atributos lidos via getattr), em vez de apenas dicionários.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: ``class Config`` foi trocado por ``model_config``.
+    # ``from_attributes=True`` continua permitindo ler os atributos do ORM via
+    # ``getattr`` (por exemplo, em respostas montadas direto do SQLAlchemy),
+    # agora sem avisos de depreciação.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArquivoUpdate(PartialUpdate):
@@ -64,6 +65,10 @@ class ArquivoUpdate(PartialUpdate):
     Todos os campos são opcionais para que apenas o que foi enviado seja
     alterado; a validação de "ao menos um campo" vem de ``PartialUpdate``.
     """
+
+    # Somente estas colunas aceitam NULL no modelo Arquivo; ``titulo`` é
+    # obrigatório e, por isso, não pode ser "limpo" com None.
+    campos_limpaveis = frozenset({"categoria", "categoria_id", "pasta_id"})
 
     titulo: Optional[str] = Field(default=None, min_length=1, max_length=100)
     categoria: Optional[str] = Field(default=None, max_length=100)

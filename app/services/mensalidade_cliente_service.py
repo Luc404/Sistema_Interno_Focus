@@ -3,13 +3,19 @@
 Responsável pelo CRUD de mensalidades, pela listagem filtrada por período e
 status, pelo registro de pagamento (com regra de não pagar duas vezes) e pela
 consolidação do resumo financeiro (contagens e valores pendentes/recebidos).
+
+O status de uma mensalidade não paga é DERIVADO da data de vencimento: se o
+vencimento passou, o status é ``ATRASADO``; se ainda não passou, ``PENDENTE``.
+``PAGO`` é terminal e prevalece sobre a data. A normalização acontece na
+gravação e também antes das consultas, para corrigir registros antigos ou
+inseridos diretamente no banco sem passar pelo serviço.
 """
 
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.model.agenda import MensalidadeCliente
@@ -19,6 +25,89 @@ from app.schemas.mensalidade_cliente_schema import (
     MensalidadeResumo,
 )
 from app.services.common_service import montar_pagina, paginar
+
+
+def _para_utc_sem_fuso(data: datetime) -> datetime:
+    """Normaliza ``datetime`` aware/naive para UTC sem fuso antes de comparar.
+
+    O banco de produção usa ``timestamptz``, enquanto os testes com SQLite e
+    alguns clientes enviam datas sem fuso. Comparar diretamente os dois tipos
+    levantaria ``TypeError`` em Python; por isso definimos a convenção de que
+    uma data sem fuso já representa UTC e convertemos as demais para UTC.
+
+    Args:
+        data: Data/hora a ser normalizada.
+
+    Returns:
+        A mesma data/hora em UTC, sem objeto ``tzinfo``.
+    """
+    if data.tzinfo is None or data.utcoffset() is None:
+        return data
+    return data.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _status_derivado(data_vencimento: datetime, status_pagamento: str) -> str:
+    """Calcula o status coerente a partir do vencimento e do status atual.
+
+    Args:
+        data_vencimento: Data limite de pagamento da mensalidade.
+        status_pagamento: Valor armazenado/enviado (PENDENTE, PAGO ou ATRASADO).
+
+    Returns:
+        ``PAGO`` para mensalidades pagas. Para as demais, ``ATRASADO`` quando
+        o vencimento é anterior a agora (UTC) e ``PENDENTE`` caso contrário.
+    """
+    # Pagamento é fato consumado: nunca volta para PENDENTE/ATRASADO por data.
+    if status_pagamento == "PAGO":
+        return "PAGO"
+    # Tanto PENDENTE quanto ATRASADO são recalculados pela data de vencimento.
+    if _para_utc_sem_fuso(data_vencimento) < _para_utc_sem_fuso(datetime.now(timezone.utc)):
+        return "ATRASADO"
+    return "PENDENTE"
+
+
+def _sincronizar_status_por_vencimento(db: Session) -> None:
+    """Atualiza em lote o status das mensalidades cujo prazo já expirou.
+
+    Chamada antes das leituras para que o status exposto pela API (e usado
+    pelo resumo/dashboard) esteja sempre consistente, mesmo para registros
+    criados antes desta regra. São duas únicas instruções UPDATE — uma para
+    marcar vencidos como ATRASADO e outra para devolver ao estado PENDENTE os
+    registros que tinham ATRASADO mas cujo vencimento foi alterado para o
+    futuro —, evitando carregar registros um a um (N+1).
+
+    Args:
+        db: Sessão do SQLAlchemy.
+
+    Returns:
+        ``None``.
+
+    Raises:
+        Erros de banco são propagados.
+    """
+    # Mesma convenção de UTC sem fuso usada nas comparações em Python.
+    agora = _para_utc_sem_fuso(datetime.now(timezone.utc))
+    db.execute(
+        update(MensalidadeCliente)
+        .where(
+            MensalidadeCliente.status_pagamento == "PENDENTE",
+            MensalidadeCliente.data_vencimento < agora,
+        )
+        .values(status_pagamento="ATRASADO")
+        .execution_options(synchronize_session="fetch")
+    )
+    db.execute(
+        update(MensalidadeCliente)
+        .where(
+            MensalidadeCliente.status_pagamento == "ATRASADO",
+            MensalidadeCliente.data_vencimento >= agora,
+        )
+        .values(status_pagamento="PENDENTE")
+        .execution_options(synchronize_session="fetch")
+    )
+    # Persistimos a normalização para que outras consultas (inclusive o
+    # dashboard, fora deste serviço) vejam o mesmo status sem recalculá-lo.
+    db.commit()
 
 
 def obter_mensalidade_por_id(db: Session, mensalidade_id: int) -> MensalidadeCliente | None:
@@ -34,6 +123,10 @@ def obter_mensalidade_por_id(db: Session, mensalidade_id: int) -> MensalidadeCli
     Raises:
         Nenhuma exceção de negócio; erros de banco são propagados.
     """
+    # Antes de devolver o registro, aplica a regra derivada de atraso para
+    # não entregar um status antigo (por exemplo, PENDENTE com vencimento
+    # já passado).
+    _sincronizar_status_por_vencimento(db)
     return db.get(MensalidadeCliente, mensalidade_id)
 
 
@@ -63,6 +156,10 @@ def listar_mensalidades(
     Raises:
         Nenhuma exceção de negócio; erros de banco são propagados.
     """
+    # Sincroniza o status derivado antes de filtrar: sem isso, uma mensalidade
+    # vencida poderia continuar aparecendo como PENDENTE e não entrar no
+    # filtro de ATRASADO.
+    _sincronizar_status_por_vencimento(db)
     query = db.query(MensalidadeCliente)
     if busca:
         # Pesquisa parcial e case-insensitive pelo nome do cliente.
@@ -96,13 +193,23 @@ def criar_mensalidade(
     Raises:
         Erros de banco são propagados.
     """
+    # O status enviado pelo cliente é uma sugestão: o valor final é derivado
+    # do vencimento. Assim, criar com vencimento passado já grava ATRASADO e
+    # criar com vencimento futuro corrige um eventual "ATRASADO" enviado.
+    status_final = _status_derivado(
+        mensalidade.data_vencimento, mensalidade.status_pagamento
+    )
     db_mensalidade = MensalidadeCliente(
         nome_cliente=mensalidade.nome_cliente,
         valor=mensalidade.valor,
         data_vencimento=mensalidade.data_vencimento,
-        status_pagamento=mensalidade.status_pagamento,
+        status_pagamento=status_final,
         observacao=mensalidade.observacao,
     )
+    # Se o cliente marcar a mensalidade como PAGO na criação, precisamos
+    # preencher a data do pagamento para manter status e data coerentes.
+    if status_final == "PAGO":
+        db_mensalidade.data_pagamento = _para_utc_sem_fuso(datetime.now(timezone.utc))
     db.add(db_mensalidade)
     db.commit()
     db.refresh(db_mensalidade)
@@ -125,11 +232,39 @@ def atualizar_mensalidade(
         A mensalidade atualizada e recarregada do banco.
 
     Raises:
+        HTTPException: 400 quando o novo vencimento ficaria depois de uma
+            data de pagamento já registrada (datas incoerentes).
         Erros de banco são propagados.
     """
     # Aplica dinamicamente os campos recebidos no objeto ORM.
     for campo, valor in dados.items():
         setattr(db_mensalidade, campo, valor)
+
+    # Coerência das datas: se já existe pagamento, o vencimento não pode ser
+    # movido para depois dele — isso transformaria um pagamento válido em
+    # "anterior ao vencimento" sem que o cliente percebesse.
+    if db_mensalidade.data_pagamento is not None:
+        vencimento = _para_utc_sem_fuso(db_mensalidade.data_vencimento)
+        pagamento = _para_utc_sem_fuso(db_mensalidade.data_pagamento)
+        if vencimento > pagamento:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A data de vencimento não pode ser posterior à data de pagamento",
+            )
+
+    # Recalcula o status com os valores finais (inclusive quando o cliente
+    # enviou apenas a data de vencimento).
+    status_final = _status_derivado(
+        db_mensalidade.data_vencimento, db_mensalidade.status_pagamento
+    )
+    db_mensalidade.status_pagamento = status_final
+    # Status PAGO exige data de pagamento; status não pago não pode manter
+    # uma data de pagamento órfã.
+    if status_final == "PAGO" and db_mensalidade.data_pagamento is None:
+        db_mensalidade.data_pagamento = _para_utc_sem_fuso(datetime.now(timezone.utc))
+    elif status_final != "PAGO" and db_mensalidade.data_pagamento is not None:
+        db_mensalidade.data_pagamento = None
+
     db.commit()
     db.refresh(db_mensalidade)
     return db_mensalidade
@@ -161,7 +296,14 @@ def pagar_mensalidade(
         )
     db_mensalidade.status_pagamento = "PAGO"
     # Usa a data informada ou a data/hora atual em UTC como fallback.
-    db_mensalidade.data_pagamento = dados.data_pagamento or datetime.now(timezone.utc)
+    # DECISÃO DE COMPATIBILIDADE: pagamento antecipado (data anterior ao
+    # vencimento) é permitido de propósito — é uma situação comum e já
+    # aceita pela API/testes existentes. Por isso a regra "pagamento não
+    # anterior ao vencimento" só é aplicada quando o vencimento é alterado
+    # em ``atualizar_mensalidade``, nunca aqui.
+    db_mensalidade.data_pagamento = _para_utc_sem_fuso(
+        dados.data_pagamento or datetime.now(timezone.utc)
+    )
     # A observação só é sobrescrita quando explicitamente enviada.
     if dados.observacao is not None:
         db_mensalidade.observacao = dados.observacao
@@ -200,6 +342,9 @@ def resumo(db: Session) -> MensalidadeResumo:
     Raises:
         Nenhuma exceção de negócio; erros de banco são propagados.
     """
+    # Contagens e somas abaixo usam o status gravado; normalizá-lo antes
+    # garante que "atrasadas" e "pendentes" reflitam o vencimento real.
+    _sincronizar_status_por_vencimento(db)
     # Total geral de mensalidades.
     total = db.query(func.count(MensalidadeCliente.id)).scalar() or 0
     # Contagens por status de pagamento.

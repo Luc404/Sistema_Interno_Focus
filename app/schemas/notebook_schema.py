@@ -7,7 +7,7 @@ organizadas por grupo e podem conter subtítulo, conteúdo e tags.
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.partial import PartialUpdate
 
@@ -43,13 +43,18 @@ class NotebookResponse(BaseModel):
     # Usuário autor da nota.
     autor_id: int
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: configuração movida para ``model_config``.
+    # Preserva a validação de instâncias ORM em ``NotebookResponse`` (usada nas
+    # rotas de listagem) eliminando o aviso legado de ``class Config``.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class NotebookUpdate(PartialUpdate):
     """Payload de atualização parcial de uma nota."""
+
+    # Subtítulo e tags podem ser apagados (NULL); grupo, título e conteúdo
+    # são obrigatórios no modelo e não devem ser limpos.
+    campos_limpaveis = frozenset({"subtitulo", "tags"})
 
     grupo: Optional[str] = Field(default=None, max_length=80)
     titulo: Optional[str] = Field(default=None, min_length=2, max_length=150)

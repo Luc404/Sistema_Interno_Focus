@@ -6,7 +6,7 @@ exibido no dashboard, reunindo contadores de várias entidades.
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class ReuniaoResumo(BaseModel):
@@ -17,9 +17,10 @@ class ReuniaoResumo(BaseModel):
     # Data/hora de início da reunião.
     data_hora_inicio: datetime
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: substitui ``class Config`` por ``model_config``.
+    # Mantém a conversão de objetos ORM (atributos) em ``ReuniaoResumo`` sem
+    # avisos de depreciação do Pydantic 2.x.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DashboardResumo(BaseModel):

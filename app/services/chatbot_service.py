@@ -9,8 +9,39 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.model.chatbot import ChatMensagem, Chatbot
-from app.schemas.chatbot_schema import ChatbotCreate
+from app.schemas.chatbot_schema import (
+    STATUS_CHATBOT_VALIDOS,
+    ChatbotCreate,
+    status_aceita_mensagens,
+)
 from app.services.common_service import montar_pagina, paginar
+
+
+def _validar_status(status_bot: object) -> None:
+    """Reforça a validação do status mesmo fora da camada de schemas.
+
+    O ``Literal`` de ``chatbot_schema`` já garante valores válidos nas
+    requisições HTTP; esta checagem cobre chamadas diretas ao serviço e
+    impede que um status arbitrário seja gravado no banco. Não há regras
+    especiais por status: ACTIVE, ONLINE e IDLE são todos aceitos na criação,
+    e somente OFFLINE bloqueia mensagens.
+
+    Args:
+        status_bot: Valor a ser validado (``None`` significa "não enviado").
+
+    Returns:
+        ``None`` quando o valor é válido ou ausente.
+
+    Raises:
+        HTTPException: 422 para status fora dos quatro valores permitidos.
+    """
+    if status_bot is not None and (
+        not isinstance(status_bot, str) or status_bot not in STATUS_CHATBOT_VALIDOS
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Status de chatbot inválido",
+        )
 
 
 def obter_chatbot(db: Session, chatbot_id: int) -> Chatbot | None:
@@ -75,8 +106,13 @@ def criar_chatbot(db: Session, dados: ChatbotCreate, criador_id: int) -> Chatbot
         O chatbot persistido e recarregado do banco.
 
     Raises:
+        HTTPException: 422 quando o status informado não é um dos quatro
+            valores permitidos.
         Erros de banco são propagados.
     """
+    # Validação extra da consistência do status. Não existe tratamento
+    # diferenciado para ONLINE/ACTIVE/IDLE: todos são criados normalmente.
+    _validar_status(dados.status)
     chatbot = Chatbot(
         nome=dados.nome,
         descricao=dados.descricao,
@@ -103,8 +139,13 @@ def atualizar_chatbot(db: Session, chatbot: Chatbot, dados: dict) -> Chatbot:
         O chatbot atualizado e recarregado do banco.
 
     Raises:
+        HTTPException: 422 quando o status enviado é inválido.
         Erros de banco são propagados.
     """
+    # Se o status foi alterado, valida antes de aplicar. Trocar para IDLE
+    # continua permitindo conversas; somente OFFLINE desativa o atendimento.
+    if "status" in dados:
+        _validar_status(dados["status"])
     # Aplica dinamicamente cada campo recebido.
     for campo, valor in dados.items():
         setattr(chatbot, campo, valor)
@@ -221,8 +262,12 @@ def enviar_mensagem(
     Raises:
         HTTPException: 409 quando o chatbot está offline.
     """
-    # Chatbots offline não aceitam novas mensagens.
-    if chatbot.status == "OFFLINE":
+    # SEMÂNTICA UNIFICADA: usamos o helper do schema, cuja regra é "qualquer
+    # status diferente de OFFLINE pode conversar". Com isso IDLE (assim como
+    # ACTIVE e ONLINE) envia mensagens normalmente; apenas OFFLINE devolve
+    # 409, mantendo a resposta existente. As respostas simuladas abaixo não
+    # foram alteradas.
+    if not status_aceita_mensagens(chatbot.status):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Este chatbot está offline",

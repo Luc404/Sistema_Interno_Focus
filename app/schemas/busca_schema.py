@@ -35,7 +35,8 @@ class RespostaBusca(BaseModel):
 
     # Termo pesquisado pelo usuário.
     termo: str
-    # Quantidade total de resultados encontrados.
+    # Quantidade de resultados efetivamente retornados, isto é, já recortada
+    # pelo limite global aplicado pelo serviço de busca.
     total: int
     # Lista de resultados individuais.
     resultados: list[ResultadoBusca]

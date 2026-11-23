@@ -8,7 +8,7 @@ categoria.
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from app.schemas.partial import PartialUpdate
 
@@ -40,13 +40,17 @@ class LinkResponse(BaseModel):
     # Usuário que cadastrou o link.
     usuario_id: int
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: ``model_config`` substitui a classe ``Config``.
+    # Mantém ``from_attributes=True`` para converter modelos ``Link`` em
+    # respostas sem avisos legados do Pydantic.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LinkUpdate(PartialUpdate):
     """Payload de atualização parcial de um link."""
+
+    # Descrição e categoria são opcionais também no banco; título e URL não.
+    campos_limpaveis = frozenset({"descricao", "categoria"})
 
     titulo: Optional[str] = Field(default=None, min_length=2, max_length=160)
     url: Optional[HttpUrl] = None

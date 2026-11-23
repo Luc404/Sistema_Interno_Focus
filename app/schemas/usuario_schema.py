@@ -8,7 +8,7 @@ autoedição de perfil. Inclui a validação de força mínima da senha.
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.partial import PartialUpdate
 
@@ -68,9 +68,10 @@ class UsuarioResponse(BaseModel):
     data_cadastro: datetime
     setor_id: Optional[int] = None
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: ``class Config`` substituído por ``model_config``.
+    # Mantém a conversão de objetos ``Usuario`` em respostas sem avisos de
+    # depreciação; a versão resumida logo abaixo usa a mesma configuração.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UsuarioResumo(BaseModel):
@@ -85,9 +86,10 @@ class UsuarioResumo(BaseModel):
     email: EmailStr
     perfil: Perfil
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: ``class Config`` substituído por ``model_config``.
+    # A conversão de objetos ``Usuario`` em respostas continua funcionando
+    # (agora sem avisos de depreciação), inclusive em relacionamentos.
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UsuarioUpdate(PartialUpdate):
@@ -95,6 +97,9 @@ class UsuarioUpdate(PartialUpdate):
 
     Permite alterar também ``perfil`` e ``ativo``, além dos dados básicos.
     """
+
+    # Cargo e setor são nullable no modelo; nome, e-mail, perfil e ativo não.
+    campos_limpaveis = frozenset({"cargo", "setor_id"})
 
     nome_completo: Optional[str] = Field(default=None, min_length=2, max_length=150)
     email: Optional[EmailStr] = None
@@ -111,6 +116,9 @@ class UsuarioSelfUpdate(PartialUpdate):
     Restringe os campos que o próprio usuário pode alterar: apenas nome e
     cargo. Campos sensíveis (perfil, ativo, setor) ficam fora deste schema.
     """
+
+    # Na autoedição somente ``cargo`` pode ser removido; nome é obrigatório.
+    campos_limpaveis = frozenset({"cargo"})
 
     nome_completo: Optional[str] = Field(default=None, min_length=2, max_length=150)
     cargo: Optional[str] = Field(default=None, max_length=100)

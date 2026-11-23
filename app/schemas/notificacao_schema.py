@@ -8,7 +8,7 @@ destinatário.
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Categorias possíveis de notificação.
 TipoNotificacao = Literal["INFO", "ALERTA", "SUCESSO", "REUNIAO", "TAREFA", "FINANCEIRO"]
@@ -44,6 +44,8 @@ class NotificacaoResponse(BaseModel):
     # Usuário destinatário.
     usuario_id: int
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: a configuração por ``class Config`` está obsoleta.
+    # ``model_config`` com ``ConfigDict`` mantém a leitura via atributos ORM
+    # (necessária para ``NotificacaoResponse.model_validate(objeto_orm)``) sem
+    # emitir avisos de depreciação.
+    model_config = ConfigDict(from_attributes=True)

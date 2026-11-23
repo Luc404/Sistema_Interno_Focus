@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.schemas.partial import PartialUpdate
 
@@ -47,9 +47,10 @@ class MensalidadeClienteResponse(BaseModel):
     status_pagamento: StatusMensalidade
     observacao: Optional[str] = None
 
-    class Config:
-        # Permite construir o schema a partir de objetos ORM.
-        from_attributes = True
+    # MIGRAÇÃO PYDANTIC V2: configuração declarada com ``ConfigDict``.
+    # Mantém ``from_attributes=True`` para montar a resposta a partir do ORM
+    # (inclusive com o serializador de ``Decimal`` abaixo), sem avisos legados.
+    model_config = ConfigDict(from_attributes=True)
 
     @field_serializer("valor")
     def serializar_valor(self, valor: Decimal) -> float:
@@ -63,6 +64,10 @@ class MensalidadeClienteResponse(BaseModel):
 
 class MensalidadeClienteUpdate(PartialUpdate):
     """Payload de atualização parcial de uma mensalidade."""
+
+    # A observação é a única coluna nullable; status/vencimento/valor são
+    # obrigatórios no banco e não podem ser anulados por um PATCH.
+    campos_limpaveis = frozenset({"observacao"})
 
     nome_cliente: Optional[str] = Field(default=None, min_length=2, max_length=150)
     # Mesmas restrições de valor da criação, agora opcional.
