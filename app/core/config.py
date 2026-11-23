@@ -7,6 +7,7 @@ incluindo banco de dados, autenticação, CORS e uploads.
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,12 +41,41 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 25
 
-    auto_create_tables: bool = True
+    # Por padrão o schema é gerenciado pelo Alembic. Habilite apenas em
+    # desenvolvimento/ambientes descartáveis para criar tabelas no startup.
+    auto_create_tables: bool = False
 
     # Dados do administrador inicial criado na primeira execução.
     first_admin_email: str = ""
     first_admin_password: str = ""
     first_admin_nome: str = "Administrador"
+
+    @model_validator(mode="after")
+    def validar_configuracao_de_producao(self) -> "Settings":
+        """Impede configurações inseguras quando a aplicação roda em produção.
+
+        Em produção a chave JWT precisa ser longa, única e diferente do placeholder;
+        além disso, o schema do banco deve vir de migrações, não da criação
+        automática feita no ``lifespan``. A validação falha no carregamento das
+        configurações, evitando que a API suba com uma configuração vulnerável.
+        """
+        if self.environment.strip().lower() not in {"producao", "production", "prod"}:
+            return self
+
+        chave_insegura = self.secret_key.strip().lower() in {
+            "",
+            "troque-esta-chave-em-producao",
+            "chave-de-teste-com-mais-de-32-caracteres",
+        }
+        if chave_insegura or len(self.secret_key) < 32:
+            raise ValueError(
+                "SECRET_KEY deve ter ao menos 32 caracteres e não pode ser o valor padrão em produção"
+            )
+        if self.auto_create_tables:
+            raise ValueError(
+                "AUTO_CREATE_TABLES deve ser false em produção; aplique as migrações do Alembic"
+            )
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

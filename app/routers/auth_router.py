@@ -107,6 +107,12 @@ def refresh(dados: RefreshRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuário não encontrado ou inativo",
         )
+    # Um refresh token antigo não pode gerar novos tokens após troca de senha.
+    if payload.get("ver", 0) != usuario.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessão revogada. Faça login novamente",
+        )
     return auth_service.montar_tokens(usuario)
 
 

@@ -9,7 +9,7 @@ healthcheck e todos os routers da aplicacao. Tambem define o ciclo de vida
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -52,27 +52,20 @@ logger = logging.getLogger("focus")
 async def lifespan(_: FastAPI):
     """Executa rotinas de inicializacao antes de a API comecar a atender.
 
-    Cria as tabelas quando ``auto_create_tables`` esta habilitado e garante a
-    existencia do administrador inicial. Falhas sao registradas no log sem
-    impedir a subida da aplicacao.
+    Cria as tabelas quando ``auto_create_tables`` está habilitado e garante a
+    existência do administrador inicial. Diferente da versão anterior, falhas
+    agora interrompem o startup: subir sem banco ou sem admin gera uma API que
+    parece saudável mas não atende requisições, difícil de diagnosticar.
     """
-    # Criacao automatica das tabelas (util em ambientes sem migracao aplicada).
+    # Criação automática das tabelas (somente em desenvolvimento, por padrão).
     if settings.auto_create_tables:
-        try:
-            init_db()
-            logger.info("Tabelas verificadas/criadas com sucesso")
-        except Exception:
-            # Nao interrompe o startup: apenas registra o erro no log.
-            logger.exception("Falha ao criar as tabelas do banco de dados")
+        init_db()
+        logger.info("Tabelas verificadas/criadas com sucesso")
 
-    # Garante que exista um usuario administrador para o primeiro acesso.
-    # A sessao e aberta manualmente e fechada ao sair do bloco "with".
-    try:
-        with SessionLocal() as db:
-            auth_service.criar_admin_inicial(db)
-    except Exception:
-        # Tambem tolerante a falhas para nao derrubar a aplicacao no boot.
-        logger.exception("Falha ao criar o administrador inicial")
+    # Garante que exista um usuário administrador para o primeiro acesso.
+    with SessionLocal() as db:
+        auth_service.criar_admin_inicial(db)
+    logger.info("Administrador inicial verificado")
 
     # Pausa aqui enquanto a aplicacao atende; o codigo apos o yield rodaria no
     # desligamento (shutdown), mas nao ha rotinas de limpeza implementadas.
@@ -135,9 +128,9 @@ async def sqlalchemy_error_handler(request: Request, exc: SQLAlchemyError):
 def health(db: Session = Depends(get_db)):
     """Healthcheck da aplicacao, incluindo a conectividade com o banco.
 
-    Executa um ``SELECT 1`` para validar a conexao. Se o banco responder, o
-    status geral e "ok"; caso contrario, "degradado" e o campo banco e "erro"
-    (o erro e registrado no log, mas a resposta ainda e 200).
+    Executa um ``SELECT 1`` para validar a conexão. O status HTTP acompanha o
+    resultado (503 quando o banco falha) para que orquestradores e o frontend
+    consigam detectar degradação sem precisar inspecionar o corpo da resposta.
     """
     try:
         db.execute(text("SELECT 1"))
@@ -145,20 +138,25 @@ def health(db: Session = Depends(get_db)):
     except Exception:
         logger.exception("Falha no healthcheck do banco")
         banco = "erro"
-    return {
+    corpo = {
         "status": "ok" if banco == "ok" else "degradado",
         "ambiente": settings.environment,
         "versao": settings.app_version,
         "banco": banco,
     }
+    return JSONResponse(
+        status_code=200 if banco == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=corpo,
+    )
 
 
 @app.get("/test-db", tags=["Sistema"])
 def test_db_connection(db: Session = Depends(get_db)):
     """Endpoint auxiliar que testa a conexao direta com o banco.
 
-    Diferente de ``/health``, retorna detalhes do erro em caso de falha, o que
-    ajuda no diagnostico durante o desenvolvimento.
+    Endpoint de diagnóstico: detalhes do erro só são devolvidos quando
+    ``DEBUG=true``. Em produção a resposta é genérica para não expor URLs,
+    credenciais ou estrutura interna do banco.
     """
     try:
         db.execute(text("SELECT 1"))
@@ -167,8 +165,13 @@ def test_db_connection(db: Session = Depends(get_db)):
             "mensagem": "Conexão com o banco de dados estabelecida com sucesso!",
         }
     except Exception as exc:
-        # Expõe a mensagem do erro para facilitar a depuracao.
-        return {"status": "erro", "detalhe_erro": str(exc)}
+        logger.exception("Falha no teste direto de conexão com o banco")
+        if settings.debug:
+            return {"status": "erro", "detalhe_erro": str(exc)}
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"status": "erro", "mensagem": "Falha ao acessar o banco de dados"},
+        )
 
 
 # Registro de todos os routers da aplicacao. Cada modulo agrupa os endpoints de

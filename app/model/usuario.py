@@ -50,6 +50,10 @@ class Usuario(Base):
     perfil = Column(String(255), default="MEMBRO", nullable=False)
     # Indica se o usuário está ativo no sistema; inicia como True.
     ativo = Column(Boolean, default=True, nullable=False)
+    # Versão do token: incrementada ao trocar senha/desativar usuário. Como o
+    # valor viaja no JWT, tokens antigos deixam de ser aceitos imediatamente,
+    # implementando revogação sem manter uma lista de tokens no banco.
+    token_version = Column(Integer, default=0, server_default="0", nullable=False)
     # Data de cadastro preenchida automaticamente em UTC.
     data_cadastro = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 

@@ -54,13 +54,14 @@ def create_access_token(subject: str, extra: dict[str, Any] | None = None) -> st
     )
 
 
-def create_refresh_token(subject: str) -> str:
-    """Cria um token de atualização com o tempo de expiração configurado."""
+def create_refresh_token(subject: str, extra: dict[str, Any] | None = None) -> str:
+    """Cria um refresh token, incluindo claims extras como a versão do usuário."""
     settings = get_settings()
     return _criar_token(
         subject,
         tipo="refresh",
         expira_em=timedelta(days=settings.refresh_token_expire_days),
+        extra=extra,
     )
 
 

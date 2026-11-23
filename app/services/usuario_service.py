@@ -177,6 +177,8 @@ def desativar_usuario(db: Session, db_usuario: Usuario) -> Usuario:
     """
     # Mantém o registro no banco, apenas marcando como inativo.
     db_usuario.ativo = False
+    # Incrementa a versão para revogar imediatamente tokens já emitidos.
+    db_usuario.token_version += 1
     db.commit()
     db.refresh(db_usuario)
     return db_usuario
@@ -196,6 +198,8 @@ def reativar_usuario(db: Session, db_usuario: Usuario) -> Usuario:
         Erros de banco são propagados.
     """
     db_usuario.ativo = True
+    # Mesmo após reativação, tokens antigos não devem voltar a valer.
+    db_usuario.token_version += 1
     db.commit()
     db.refresh(db_usuario)
     return db_usuario
@@ -246,4 +250,6 @@ def alterar_senha(db: Session, db_usuario: Usuario, senha_atual: str, nova_senha
         )
     # Gera e persiste o hash da nova senha.
     db_usuario.senha_hash = hash_password(nova_senha)
+    # Revoga todos os tokens emitidos antes da troca (access e refresh).
+    db_usuario.token_version += 1
     db.commit()

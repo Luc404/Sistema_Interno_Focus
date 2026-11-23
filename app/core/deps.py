@@ -41,6 +41,11 @@ def get_current_user(
     usuario = db.get(Usuario, usuario_id)
     if not usuario:
         raise CREDENCIAIS_INVALIDAS
+    # Tokens emitidos antes de uma troca de senha/desativação carregam uma
+    # versão diferente e são recusados. ``ver`` ausente equivale à versão 0,
+    # mantendo compatibilidade com tokens emitidos antes dessa proteção.
+    if payload.get("ver", 0) != usuario.token_version:
+        raise CREDENCIAIS_INVALIDAS
     if not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Usuário inativo")
     return usuario
@@ -61,6 +66,10 @@ def get_current_user_opcional(
 
     usuario = db.get(Usuario, usuario_id)
     if not usuario or not usuario.ativo:
+        return None
+    # Mesma checagem de revogação da rota obrigatória: um token antigo não
+    # pode elevar privilégios ao registrar um novo usuário, por exemplo.
+    if payload.get("ver", 0) != usuario.token_version:
         return None
     return usuario
 

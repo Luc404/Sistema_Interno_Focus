@@ -6,6 +6,7 @@ administrador a partir das configurações da aplicação.
 """
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -33,8 +34,15 @@ def montar_tokens(usuario: Usuario) -> Token:
     return Token(
         # O subject do JWT é o ID do usuário; o perfil vai como claim extra
         # para permitir autorização sem consultar o banco a cada requisição.
-        access_token=create_access_token(str(usuario.id), extra={"perfil": usuario.perfil}),
-        refresh_token=create_refresh_token(str(usuario.id)),
+        # ``ver`` espelha token_version: ao trocar senha ou desativar, o contador
+        # é incrementado e todos os tokens emitidos antes deixam de funcionar.
+        access_token=create_access_token(
+            str(usuario.id),
+            extra={"perfil": usuario.perfil, "ver": usuario.token_version},
+        ),
+        refresh_token=create_refresh_token(
+            str(usuario.id), extra={"ver": usuario.token_version}
+        ),
         # Converte o tempo de expiração de minutos para segundos.
         expires_in=settings.access_token_expire_minutes * 60,
     )
@@ -101,7 +109,17 @@ def registrar(db: Session, dados: UsuarioCreate, criador: Usuario | None = None)
         # Bootstrap: o primeiro usuário do sistema sempre nasce administrador.
         dados.perfil = "ADMIN"
 
-    return usuario_service.criar_usuario(db, dados)
+    try:
+        return usuario_service.criar_usuario(db, dados)
+    except IntegrityError:
+        # Duas requisições simultâneas podem passar pelo ``count() == 0``.
+        # A constraint UNIQUE de e-mail decide a disputa: se outro processo já
+        # criou o admin, devolvemos 409 em vez de derrubar a requisição com 500.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Administrador inicial já criado por outra requisição",
+        )
 
 
 def criar_admin_inicial(db: Session) -> None:
@@ -132,4 +150,11 @@ def criar_admin_inicial(db: Session) -> None:
         senha=settings.first_admin_password,
         perfil="ADMIN",
     )
-    usuario_service.criar_usuario(db, dados)
+    try:
+        usuario_service.criar_usuario(db, dados)
+    except IntegrityError:
+        # Outra instância pode ter criado o admin entre o ``count()`` e o insert.
+        # Nesse caso o bootstrap já foi concluído e o erro pode ser descartado.
+        db.rollback()
+        if db.query(Usuario).count() == 0:
+            raise

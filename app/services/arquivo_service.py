@@ -19,6 +19,47 @@ from app.model.categoria import Categoria, Pasta
 from app.schemas.arquivo_schema import ArquivoCreate
 from app.services.common_service import montar_pagina, paginar
 
+# Extensões aceitas no upload. A lista é deliberadamente conservadora: arquivos
+# executáveis e scripts são vetores comuns de ataques mesmo quando o MIME é
+# declarado como inofensivo pelo cliente.
+EXTENSOES_PERMITIDAS = frozenset(
+    {
+        ".txt", ".csv", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+        ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".zip",
+    }
+)
+
+
+def _caminho_seguro(caminho: str) -> Path:
+    """Resolve um caminho garantindo que ele esteja dentro do diretório de upload.
+
+    Aceita tanto caminhos absolutos (gravados pelos uploads atuais) quanto
+    nomes relativos (usados no cadastro de metadados). Qualquer tentativa de
+    ``..``, caminho absoluto externo ou symlink que saia do diretório é
+    rejeitada com HTTP 400 antes de qualquer leitura/escrita em disco.
+
+    Args:
+        caminho: Valor persistido ou enviado pelo cliente.
+
+    Returns:
+        O ``Path`` absoluto e resolvido dentro de ``UPLOAD_DIR``.
+
+    Raises:
+        HTTPException: 400 quando o caminho aponta para fora do diretório permitido.
+    """
+    base = get_settings().upload_path.resolve()
+    candidato = Path(caminho)
+    if not candidato.is_absolute():
+        candidato = base / candidato
+    candidato = candidato.resolve()
+    # ``candidato == base`` também é inválido: o registro deve apontar a um arquivo.
+    if candidato == base or base not in candidato.parents:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Caminho de arquivo fora do diretório permitido",
+        )
+    return candidato
+
 
 def obter_arquivo(db: Session, arquivo_id: int) -> Arquivo | None:
     """Busca um arquivo pelo identificador, retornando None se não existir.
@@ -133,12 +174,14 @@ def criar_arquivo(db: Session, arquivo_dto: ArquivoCreate, usuario_id: int) -> A
     """
     # Garante que os vínculos opcionais apontem para registros existentes.
     _validar_categoria_pasta(db, arquivo_dto.categoria_id, arquivo_dto.pasta_id)
+    # Nunca confia no caminho recebido: ele é normalizado e confinado ao UPLOAD_DIR.
+    caminho_seguro = _caminho_seguro(arquivo_dto.caminho_arquivo)
     novo_arquivo = Arquivo(
         titulo=arquivo_dto.titulo,
         categoria=arquivo_dto.categoria,
         categoria_id=arquivo_dto.categoria_id,
         pasta_id=arquivo_dto.pasta_id,
-        caminho_arquivo=arquivo_dto.caminho_arquivo,
+        caminho_arquivo=str(caminho_seguro),
         tipo_mime=arquivo_dto.tipo_mime,
         tamanho_bytes=arquivo_dto.tamanho_bytes,
         usuario_id=usuario_id,
@@ -193,6 +236,12 @@ def salvar_upload(
 
     # Extrai apenas a extensão original (em minúsculas) para compor o nome seguro.
     extensao = Path(upload.filename).suffix.lower()
+    # Whitelist bloqueia extensões executáveis/scripts independentemente do MIME.
+    if extensao not in EXTENSOES_PERMITIDAS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Extensão de arquivo não permitida: {extensao or 'sem extensão'}",
+        )
     # UUID4 evita sobrescrita e nomes previsíveis no diretório de upload.
     nome_seguro = f"{uuid4().hex}{extensao}"
     destino = settings.upload_path / nome_seguro
@@ -262,6 +311,10 @@ def atualizar_arquivo(db: Session, arquivo: Arquivo, dados: dict) -> Arquivo:
             dados.get("categoria_id", arquivo.categoria_id),
             dados.get("pasta_id", arquivo.pasta_id),
         )
+    # Defesa em profundidade: se um dia ``caminho_arquivo`` entrar no payload de
+    # PATCH, ele passa pela mesma validação de confinement do cadastro.
+    if "caminho_arquivo" in dados:
+        dados["caminho_arquivo"] = str(_caminho_seguro(dados["caminho_arquivo"]))
     # Aplica dinamicamente cada campo recebido no objeto ORM.
     for campo, valor in dados.items():
         setattr(arquivo, campo, valor)
@@ -282,7 +335,7 @@ def caminho_para_download(arquivo: Arquivo) -> Path:
     Raises:
         HTTPException: 404 quando o arquivo físico não existe no servidor.
     """
-    caminho = Path(arquivo.caminho_arquivo)
+    caminho = _caminho_seguro(arquivo.caminho_arquivo)
     # Confere se o caminho aponta para um arquivo regular existente.
     if not caminho.is_file():
         raise HTTPException(
@@ -306,7 +359,7 @@ def deletar_arquivo(db: Session, arquivo: Arquivo) -> None:
         Erros de banco são propagados; a remoção do arquivo físico ignora
         ausência do mesmo (``missing_ok=True``).
     """
-    caminho = Path(arquivo.caminho_arquivo)
+    caminho = _caminho_seguro(arquivo.caminho_arquivo)
     # Remove primeiro o registro; só apaga do disco após o commit bem-sucedido.
     db.delete(arquivo)
     db.commit()
