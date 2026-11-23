@@ -247,9 +247,11 @@ export default function Login({ onLogin }: LoginProps) {
                   ? 'Disponível apenas enquanto não houver usuários.'
                   : 'Sessão protegida por token JWT.'}
               </span>
-              <button type="button" className="link" onClick={alternarModo}>
-                {modoRegistro ? 'Já tenho conta' : 'Primeiro acesso'}
-              </button>
+              {!modoRegistro && (
+                <button type="button" className="link" onClick={alternarModo}>
+                  Primeiro acesso
+                </button>
+              )}
             </div>
 
             <button
@@ -270,6 +272,16 @@ export default function Login({ onLogin }: LoginProps) {
                   ? 'Criar administrador'
                   : 'Acessar'}
             </button>
+
+            {modoRegistro && (
+              <button
+                type="button"
+                className="btn-ghost login-voltar"
+                onClick={alternarModo}
+              >
+                Voltar para login
+              </button>
+            )}
           </form>
 
           <p className="login-card-foot">
