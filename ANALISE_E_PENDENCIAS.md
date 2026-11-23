@@ -1,106 +1,268 @@
-# Análise completa e pendências do Sistema Focus — ATUALIZADO
+# Guia de correção — erro de autenticação do PostgreSQL no terminal
 
-Data da auditoria: 2026-11-23  
-Data da correção: 2026-11-23  
-Escopo: backend (`app/`, FastAPI/SQLAlchemy) e frontend (`client/`, React/TypeScript/Vite).
+Este arquivo substitui a antiga "análise e pendências". Todas as pendências de código já foram implementadas, testadas e commitadas. A única pendência restante é operacional: o `DATABASE_URL` configurado no `.env` está com uma senha que o PostgreSQL local não reconhece.
 
-> Esta análise foi revisada após a execução das correções. Os problemas abaixo marcados como **RESOLVIDO** foram alterados no código e validados com testes/build/lint. Itens marcados como **RECOMENDAÇÃO** são providências operacionais que dependem do ambiente de deploy.
+Erro confirmado ao rodar a aplicação:
 
-## 1. Estado do repositório
+```text
+sqlalchemy.exc.OperationalError:
+connection to server at "localhost" (127.0.0.1), port 5432 failed:
+FATAL:  password authentication failed for user "postgres"
+```
 
-- Commits anteriores:
-  - `4ca06bc docs(backend): adiciona docstrings e comentários explicativos`
-  - `507fced docs: adiciona comentários detalhados em todo o código`
-  - `2181118 Atualização banco de dados pycache`
-- Correções desta rodada (a commitar):
-  - segurança de autenticação, upload e healthcheck;
-  - consistência de schemas/serviços;
-  - comentários e funcionalidades do frontend;
-  - novos testes e limpeza de `.pyc` versionados.
+Quando isso acontece em uma requisição da API, o tratador global de erros de banco devolve:
 
-### Verificações finais
+```json
+{"detail": "Erro interno ao acessar o banco de dados"}
+```
 
-| Comando | Resultado |
-| --- | --- |
-| `python -m pytest -q` | 35 testes passaram |
-| `python -m py_compile` em todo `app/` | OK |
-| `cd client && npm run build` | OK |
-| `cd client && npm run lint` | OK |
-| Avisos Pydantic `class Config` | 0 (todos migrados para `ConfigDict`) |
+E o endpoint `/health` passa a responder HTTP `503` com `"banco": "erro"`.
 
-## 2. Segurança — RESOLVIDO
+---
 
-### 2.1 Leitura arbitrária de arquivos
+## 1. Causa raiz
 
-- **Antes:** `ArquivoCreate.caminho_arquivo` aceitava qualquer caminho e `FileResponse` o seguia.
-- **Agora:** `app/services/arquivo_service.py` possui `_caminho_seguro()`, que resolve o caminho e exige que ele esteja dentro de `UPLOAD_DIR`. Caminhos com `..`, absolutos externos ou symlinks que escapam retornam 400.
-- O mesmo helper é usado no cadastro de metadados, no download e na exclusão física.
-- Uploads passaram a ter whitelist de extensões (`EXTENSOES_PERMITIDAS`), bloqueando `.exe`, scripts, etc.
-- Testes: `test_upload_rejeita_extensao_perigosa_e_caminho_traversal`.
+- O serviço PostgreSQL está rodando em `localhost:5432` (`systemctl is-active postgresql` retorna `active`).
+- O arquivo `.env` aponta para `postgresql://postgres:***@localhost:5432/sistema_focus_db`.
+- A senha embutida nessa URL não é a senha atual do role `postgres`.
+- O `docker-compose.yml` contém a mesma senha antiga, mas o banco que está ativo no momento é o serviço systemd local, não um container Docker.
+- Como `FIRST_ADMIN_EMAIL`/`FIRST_ADMIN_PASSWORD` não estão configurados, a API até sobe: o `lifespan` não toca no banco nesse caso. O erro aparece só quando uma rota consulta o banco, por exemplo login, cadastro de usuário ou `/health`.
 
-### 2.2 SECRET_KEY e inicialização
+Importante: `Base.metadata.create_all()` (usado por `AUTO_CREATE_TABLES=true` em desenvolvimento) cria tabelas que não existem, mas **não altera tabelas existentes**. Por isso a coluna `token_version`, adicionada ao modelo `Usuario`, precisa ser aplicada com Alembic.
 
-- **Antes:** chave JWT padrão e criação de tabelas/admin tolerava falhas silenciosamente.
-- **Agora:** `app/core/config.py` valida, via `model_validator`, que em produção a chave tenha ao menos 32 caracteres, não seja o placeholder e que `AUTO_CREATE_TABLES` seja `false`.
-- `AUTO_CREATE_TABLES` agora default `false`; migrações Alembic são o caminho recomendado.
-- `app/main.py` interrompe o startup se criação de tabelas/admin falhar e `/health` retorna HTTP 503 quando o banco está degradado.
-- `/test-db` expõe detalhes apenas com `DEBUG=true`.
-- Teste: `test_configuracao_de_producao_rejeita_valores_inseguros`.
+---
 
-### 2.3 Revogação de tokens
+## 2. O que você precisa fazer
 
-- **Antes:** access/refresh tokens continuavam válidos após troca de senha ou desativação.
-- **Agora:** `Usuario.token_version` (migração `c7a9f2e4b1d3`) é incluído como claim `ver` nos tokens; `deps.py` e `/auth/refresh` comparam com o valor atual do banco.
-- `alterar_senha`, `desativar_usuario` e `reativar_usuario` incrementam a versão.
-- Tokens antigos sem claim `ver` são tratados como versão 0 (compatibilidade).
-- Testes: `test_desativar_usuario_revoga_tokens_antigos` e teste atualizado `test_alterar_senha`.
+Execute os comandos abaixo **no seu terminal**, de dentro da pasta do projeto. A senha nova é gerada automaticamente e não aparece na tela.
 
-### 2.4 Bootstrap do admin
+```bash
+cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus"
 
-- Race condition no primeiro cadastro tratada com `IntegrityError` + verificação de contagem em `auth_service.py`: requisições concorrentes recebem 409 em vez de 500.
+NOVA_SENHA=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
 
-## 3. Backend — RESOLVIDO
+sudo -u postgres psql -v senha="$NOVA_SENHA" -c "ALTER USER postgres WITH PASSWORD :'senha';"
 
-- **Pydantic v2:** 16 `class Config` migrados para `model_config = ConfigDict(from_attributes=True)`.
-- **PartialUpdate:** aceita `None` explícito somente em `campos_limpaveis` declarados nos 13 schemas de PATCH; payload vazio e campos `NOT NULL` continuam rejeitados.
-- **Chatbot:** `StatusChatbot` unificado em criação/atualização/resposta; helper `status_aceita_mensagens()` documenta que somente `OFFLINE` bloqueia. `IDLE` conversa normalmente. Teste: `test_chatbot_idle_aceita_mensagens`.
-- **Busca global:** `total` agora reflete resultados após o limite; inclui notificações do próprio usuário, categorias, pastas e setores, sem N+1. Teste: `test_busca_global_inclui_notificacoes_do_proprio_usuario`.
-- **Paginação:** `common_service` limita `skip >= 0` e `limit` entre 1 e 500 também na camada de serviço.
-- **Reuniões:** validação de `data_hora_fim > data_hora_início`.
-- **Mensalidades:** status `ATRASADO` derivado do vencimento em gravação e leitura, com coerência de datas de pagamento. Teste: `test_mensalidade_vencida_e_derivada_atrasada`.
-- **Migração:** `app/alembic/versions/c7a9f2e4b1d3_adiciona_token_version.py` adiciona `token_version` com default 0.
+python - "$NOVA_SENHA" <<'PY'
+from pathlib import Path
+from sqlalchemy.engine import make_url
+import sys
 
-## 4. Frontend — RESOLVIDO
+senha = sys.argv[1]
+arquivo = Path('.env')
+linhas = arquivo.read_text(encoding='utf-8').splitlines()
 
-- Comentários JSDoc detalhados em todos os arquivos de `client/src/`, incluindo os que antes tinham 0 comentários (`types.ts`, `theme.ts`, `icons.tsx`, CSS, `Dashboard.tsx`, `CalendarView.tsx`, `Chatbots.tsx`, `Notebooks.tsx`, `Team.tsx`, `Shell.tsx`).
-- Novos métodos em `client/src/api/client.ts`: `categorias.update/remove`, `pastas.update/remove`, `links.update`, `tarefas.update`, `mensalidades.update`, `health()`.
-- Funcionalidades conectadas na UI:
-  - edição/exclusão de categorias, pastas, links, tarefas e mensalidades;
-  - edição de arquivos e reuniões;
-  - exclusão de tarefas, mensalidades e usuários;
-  - resumo financeiro;
-  - checkbox de tarefas no Dashboard chamando a API;
-  - badge de saúde do sistema consultando `/health` (sem prefixo `/api`).
-- Validação: `npm run build` e `npm run lint` passaram.
+for i, linha in enumerate(linhas):
+    if linha.startswith('DATABASE_URL='):
+        valor = linha.split('=', 1)[1].strip().strip('"\'')
+        linhas[i] = (
+            'DATABASE_URL='
+            + make_url(valor).set(password=senha).render_as_string(hide_password=False)
+        )
 
-## 5. Testes — RESOLVIDO
+arquivo.write_text('\n'.join(linhas) + '\n', encoding='utf-8')
+PY
 
-- Suite ampliada de 29 para 35 testes.
-- Novo arquivo: `app/tests/test_seguranca_e_consistencia.py`.
-- `test_auth.py` atualizado para acompanhar a revogação de tokens após troca de senha.
+unset NOVA_SENHA
 
-## 6. Higiene do repositório — RESOLVIDO
+alembic upgrade head
+```
 
-- `.gitignore` já cobre `__pycache__/`, `*.pyc`, `*.db`, `.env`, `client/dist`.
-- Arquivos `.pyc` que estavam rastreados foram removidos do índice com `git rm -r --cached` (os arquivos continuam no disco, apenas deixam de ser versionados).
+Quando o `sudo` pedir a senha, digite a **sua senha de usuário do sistema** (a mesma que o `sudo` sempre pede). Ela não é exibida e não é salva neste arquivo.
 
-## 7. Recomendações operacionais restantes
+---
 
-- Configurar `SECRET_KEY` longa e aleatória, `ENVIRONMENT=production`, `AUTO_CREATE_TABLES=false` e `DEBUG=false` no servidor.
-- Aplicar `alembic upgrade head` antes de subir a API em produção.
-- Publicar o frontend com `npm run build` atrás de proxy reverso ou CDN; `docker-compose.yml` atualmente sobe somente o backend.
-- Considerar rate limiting/login e rotação periódica de `SECRET_KEY` em uma próxima iteração.
+## 3. O que cada linha faz
 
-## 8. Conclusão
+### 3.1 Geração da senha
 
-Todas as pendências funcionais e de segurança mapeadas na análise original foram implementadas e validadas. Os itens restantes são de configuração/infraestrutura do ambiente de deploy, não de código.
+```bash
+NOVA_SENHA=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+```
+
+Cria uma senha aleatória de 32 bytes codificada em Base64 URL-safe. Ela fica apenas na variável de ambiente `NOVA_SENHA` da sessão atual do terminal.
+
+### 3.2 Redefinição da senha do role no PostgreSQL
+
+```bash
+sudo -u postgres psql -v senha="$NOVA_SENHA" -c "ALTER USER postgres WITH PASSWORD :'senha';"
+```
+
+- `sudo -u postgres` executa `psql` como o usuário administrador do banco.
+- `-v senha="$NOVA_SENHA"` passa a senha como variável interna do `psql`.
+- `:'senha'` faz o `psql` inserir o valor como literal SQL corretamente escapado.
+- O comando altera a senha do role `postgres` no servidor local.
+
+Se aparecer `ALTER ROLE`, deu certo.
+
+### 3.3 Atualização automática do `.env`
+
+O bloco Python:
+
+1. Lê o `.env`.
+2. Encontra somente a linha que começa com `DATABASE_URL=`.
+3. Usa `make_url()` do SQLAlchemy para separar usuário, senha, host, porta e nome do banco.
+4. Troca apenas a senha, preservando todo o resto.
+5. Grava o arquivo sem imprimir a nova senha.
+
+O `.env` está no `.gitignore`, então essa senha nunca deve entrar em commit.
+
+### 3.4 Limpeza da variável
+
+```bash
+unset NOVA_SENHA
+```
+
+Remove a senha da memória da sessão do terminal.
+
+### 3.5 Aplicação da migração
+
+```bash
+alembic upgrade head
+```
+
+Aplica a revisão `c7a9f2e4b1d3`, que executa:
+
+```sql
+ALTER TABLE usuarios
+ADD COLUMN token_version INTEGER DEFAULT '0' NOT NULL;
+```
+
+Sem essa etapa, o código de revogação de tokens quebra ao consultar `Usuario.token_version`, mesmo depois de corrigida a senha.
+
+---
+
+## 4. Como confirmar que resolveu
+
+### 4.1 Teste direto de conexão e schema
+
+```bash
+python - <<'PY'
+from sqlalchemy import inspect, text
+from app.database import engine
+
+with engine.connect() as conn:
+    print('SELECT 1:', conn.execute(text('select 1')).scalar())
+    colunas = [c['name'] for c in inspect(conn).get_columns('usuarios')]
+    print('token_version:', 'token_version' in colunas)
+    try:
+        versoes = conn.execute(text('select version_num from alembic_version')).scalars().all()
+        print('alembic:', versoes)
+    except Exception:
+        print('alembic: tabela alembic_version ainda nao existe')
+PY
+```
+
+Resultado esperado:
+
+```text
+SELECT 1: 1
+token_version: True
+alembic: ['42f6057dee67', 'c7a9f2e4b1d3']
+```
+
+### 4.2 Suba a API e consulte o healthcheck
+
+```bash
+uvicorn app.main:app --reload
+```
+
+Em outro terminal:
+
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/test-db
+```
+
+Resposta esperada de `/health`:
+
+```json
+{
+  "status": "ok",
+  "ambiente": "development",
+  "versao": "0.1.0",
+  "banco": "ok"
+}
+```
+
+Com `DEBUG=true`, `/test-db` também devolve `"status": "sucesso"`.
+
+### 4.3 Suite completa
+
+```bash
+python -m pytest -q
+cd client && npm run build && npm run lint
+```
+
+Resultado esperado: `35 passed` e build/lint sem erros.
+
+---
+
+## 5. Se ainda der erro
+
+| Mensagem | Causa provável | Ação |
+| --- | --- | --- |
+| `password authentication failed for user "postgres"` | A senha do `.env` ainda não bate com a do role | Refaça o bloco do item 2 e confirme que editou o `.env` da raiz do projeto, não um `.env.example` |
+| `role "postgres" does not exist` | O role foi renomeado | Ajuste o usuário na `DATABASE_URL` ou recrie o role com `sudo -u postgres createuser -s postgres` |
+| `database "sistema_focus_db" does not exist` | O banco ainda não foi criado | `sudo -u postgres createdb sistema_focus_db` |
+| `connection refused` | O serviço está parado | `sudo systemctl start postgresql` |
+| `relation "usuarios" does not exist` | O schema inicial não foi aplicado | Rode `alembic upgrade head` |
+| `column token_version does not exist` | A migração não rodou | Rode `alembic upgrade head` novamente |
+| `sudo: uma senha é necessária` | Você executou o comando em terminal não interativo | Rode diretamente no seu terminal, onde o `sudo` possa pedir a senha |
+
+---
+
+## 6. Conta de teste
+
+A conta criada durante a investigação:
+
+```text
+E-mail: teste@focus.com
+Senha:  Teste123!
+```
+
+Ela existe **somente no banco SQLite temporário** configurado em `/tmp/opencode/focus_test_env.sh`, usado porque o Postgres estava inacessível. Depois de corrigir o Postgres, essa conta não estará lá. Para recriá-la no Postgres:
+
+```bash
+python - <<'PY'
+from app.database import SessionLocal
+from app.model.usuario import Usuario
+from app.schemas.usuario_schema import UsuarioCreate
+from app.services import usuario_service
+
+email = 'teste@focus.com'
+with SessionLocal() as db:
+    if db.query(Usuario).filter(Usuario.email == email).first():
+        print('Conta ja existe:', email)
+    else:
+        usuario_service.criar_usuario(
+            db,
+            UsuarioCreate(
+                nome_completo='Usuario Teste',
+                email=email,
+                senha='Teste123!',
+                cargo='Conta de teste',
+                perfil='MEMBRO',
+            ),
+        )
+        print('Conta criada:', email)
+PY
+```
+
+---
+
+## 7. Boas práticas depois da correção
+
+- Nunca commite `.env`, tokens ou senhas.
+- Se a senha gerada foi colada em algum lugar visível, rode o bloco do item 2 novamente para girá-la.
+- Em produção, mantenha `ENVIRONMENT=production`, `DEBUG=false` e `AUTO_CREATE_TABLES=false`.
+- Sempre rode `alembic upgrade head` antes de subir uma versão nova da API que altere modelos.
+- O frontend continua sendo publicado com `npm run build`; o `docker-compose.yml` atualmente sobe apenas o backend.
+
+---
+
+## 8. Resumo do estado do código
+
+Pendências de código: **todas resolvidas e commitadas**.
+Pendência operacional: **redefinir a senha do Postgres e aplicar a migração**, conforme o item 2.
+Não é necessário alterar mais nenhum arquivo Python ou TypeScript para esse erro desaparecer.
