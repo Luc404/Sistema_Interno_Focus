@@ -95,17 +95,32 @@ def test_alterar_senha(client, membro):
     )
     assert resposta.status_code == 200
 
-    # Confirma que a nova senha é aceita no login.
+    # Confirma que a nova senha é aceita no login. Como a troca de senha revoga
+    # os tokens anteriores, o novo access token é usado na próxima requisição.
     login = client.post(
         "/api/auth/login",
         json={"email": "membro@example.com", "senha": "NovaSenha123"},
     )
     assert login.status_code == 200
+    novos_tokens = login.json()
+    novos_headers = {"Authorization": f"Bearer {novos_tokens['access_token']}"}
 
     # Restaura a senha original para manter a fixture consistente.
     restaurar = client.post(
         "/api/auth/alterar-senha",
-        headers=membro["headers"],
+        headers=novos_headers,
         json={"senha_atual": "NovaSenha123", "nova_senha": "Senha123"},
     )
     assert restaurar.status_code == 200
+
+    # A restauração revogou o token usado acima: emite um par final e atualiza a
+    # fixture compartilhada para que os próximos testes continuem autenticados.
+    login_final = client.post(
+        "/api/auth/login",
+        json={"email": "membro@example.com", "senha": "Senha123"},
+    )
+    assert login_final.status_code == 200
+    membro["tokens"] = login_final.json()
+    membro["headers"] = {
+        "Authorization": f"Bearer {membro['tokens']['access_token']}"
+    }
