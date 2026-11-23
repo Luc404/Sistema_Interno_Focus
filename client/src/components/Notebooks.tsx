@@ -1,3 +1,10 @@
+/**
+ * Notebooks
+ *
+ * Documentação interna agrupada por categoria. O filtro de grupo e a busca
+ * local são aplicados em memória sobre a página carregada da API, enquanto
+ * criação/edição/exclusão recarregam a lista via `versao`.
+ */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -18,19 +25,36 @@ interface NotebooksProps {
   usuario: Usuario
 }
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado em uma requisição.
+ * @param padrao Mensagem para falhas de rede.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Traduz os grupos padrão para rótulos mais amigáveis. */
+/**
+ * Traduz os grupos padrão para rótulos mais amigáveis.
+ * Grupos customizados criados pelos usuários são exibidos como estão.
+ *
+ * @param grupo Valor bruto persistido no notebook.
+ * @returns Rótulo legível em português.
+ */
 function rotuloGrupo(grupo: string): string {
   if (grupo === 'PERSONAL NOTES') return 'Notas pessoais'
   if (grupo === 'ENGINEERING DOCS') return 'Docs de engenharia'
   return grupo
 }
 
-/** Formata a data de atualização do notebook. */
+/**
+ * Formata a data de atualização do notebook.
+ *
+ * @param iso Data ISO devolvida pela API.
+ * @returns Data e hora abreviadas em português.
+ */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleString('pt-BR', {
     day: '2-digit',
@@ -41,7 +65,13 @@ function formatarData(iso: string): string {
   })
 }
 
-/** Separa a string de tags em uma lista limpa. */
+/**
+ * Separa a string de tags em uma lista limpa.
+ * O backend armazena tags como texto separado por vírgulas.
+ *
+ * @param tags Conteúdo bruto do campo `tags`.
+ * @returns Lista de tags sem espaços nas extremidades.
+ */
 function separarTags(tags: string | null): string[] {
   if (!tags) return []
   return tags

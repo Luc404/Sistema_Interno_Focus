@@ -1,3 +1,10 @@
+/**
+ * Chatbots
+ *
+ * Lista de assistentes de IA e área de conversa. O histórico é carregado por
+ * bot e anexado ao estado local; enquanto a resposta volta do backend, uma
+ * mensagem temporária (id negativo) mostra a pergunta como "digitando".
+ */
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -17,12 +24,24 @@ interface ChatbotsProps {
   usuario: Usuario
 }
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado em uma requisição.
+ * @param padrao Mensagem para falhas de rede.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Rótulo amigável do status do bot. */
+/**
+ * Rótulo amigável do status do bot.
+ * Os valores vêm do enum em inglês e são traduzidos para a interface.
+ *
+ * @param status Status persistido no chatbot.
+ * @returns Rótulo em português.
+ */
 function rotuloStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -36,7 +55,13 @@ function rotuloStatus(status: StatusChatbot): string {
   }
 }
 
-/** Classe da pill de acordo com o status. */
+/**
+ * Classe da pill de acordo com o status.
+ * Cada cor ajuda a identificar rapidamente se o bot está apto a responder.
+ *
+ * @param status Status persistido no chatbot.
+ * @returns Sufixo da classe `pill-*`.
+ */
 function classeStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -50,7 +75,12 @@ function classeStatus(status: StatusChatbot): string {
   }
 }
 
-/** Formata a data de criação de um bot. */
+/**
+ * Formata a data de criação de um bot.
+ *
+ * @param iso Data ISO devolvida pela API.
+ * @returns Data abreviada em português.
+ */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -87,7 +117,10 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
   const ehAdmin = usuario.perfil === 'ADMIN'
   const selecionado = bots.find((bot) => bot.id === selecionadoId) ?? null
 
-  // Carrega a lista de bots.
+  /**
+   * Carrega a lista de bots. Mantemos a seleção anterior quando ela ainda
+   * existe para não voltar ao primeiro bot após uma edição.
+   */
   useEffect(() => {
     let ativo = true
 
@@ -117,7 +150,11 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }, [versao])
 
-  // Carrega o histórico do bot selecionado.
+  /**
+   * Carrega o histórico do bot selecionado.
+   * O ID temporário é usado apenas enquanto a resposta não chega, para que a
+   * troca rápida de bot não deixe mensagens órfãs na tela.
+   */
   useEffect(() => {
     if (!selecionadoId) return
 
@@ -153,7 +190,13 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }, [mensagens, pensando])
 
-  /** Envia a mensagem digitada para o bot selecionado. */
+  /**
+   * Envia a mensagem digitada para o bot selecionado.
+   * A mensagem otimista dá feedback imediato e é substituída pela resposta
+   * persistida quando a API retorna; em caso de erro ela é removida.
+   *
+   * @param texto Texto bruto do campo de entrada.
+   */
   async function enviar(texto: string) {
     const limpo = texto.trim()
     if (!limpo || !selecionado || pensando) return

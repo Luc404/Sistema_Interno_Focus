@@ -1,3 +1,12 @@
+/**
+ * Team
+ *
+ * Tela administrativa de usuários e setores. Usa um único campo de busca para
+ * ambos os cartões e formulários reaproveitados entre criação e edição.
+ *
+ * A remoção de usuários é lógica no backend: o registro permanece como
+ * inativo para preservar vínculos históricos com autoria e reuniões.
+ */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -18,12 +27,23 @@ interface TeamProps {
   usuario: Usuario
 }
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado pela API.
+ * @param padrao Mensagem para erros que não vêm do backend.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Formata a data de cadastro/criação. */
+/**
+ * Formata a data de cadastro/criação.
+ *
+ * @param iso Data ISO devolvida pelo backend.
+ * @returns Data abreviada em português.
+ */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -67,7 +87,11 @@ export default function Team({ usuario }: TeamProps) {
 
   const ehAdmin = usuario.perfil === 'ADMIN'
 
-  // Carrega usuários e setores. A listagem de usuários exige perfil ADMIN.
+  /**
+   * Carrega usuários e setores sempre que `versao` muda.
+   * A listagem de usuários exige ADMIN; para os demais perfis mostramos uma
+   * mensagem em vez de deixar a tela vazia sem explicação.
+   */
   useEffect(() => {
     let ativoEfeito = true
 
@@ -217,6 +241,24 @@ export default function Team({ usuario }: TeamProps) {
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível alterar o status do usuário.'))
+    }
+  }
+
+  /**
+   * Remove um usuário (exclusão lógica no backend).
+   * Bloqueamos a própria conta para o administrador não perder o acesso.
+   *
+   * @param item Usuário selecionado na tabela.
+   */
+  async function excluirUsuario(item: Usuario) {
+    if (item.id === usuario.id) return
+    if (!window.confirm(`Excluir o usuário "${item.nome_completo}"?`)) return
+
+    try {
+      await api.usuarios.remove(item.id)
+      setVersao((valor) => valor + 1)
+    } catch (falha) {
+      setErro(mensagemDeErro(falha, 'Não foi possível excluir o usuário.'))
     }
   }
 
@@ -398,15 +440,25 @@ export default function Team({ usuario }: TeamProps) {
                           >
                             <IconEdit size={15} />
                           </button>
-                          {item.id !== usuario.id && (
-                            <button
-                              className="icon-btn sm"
-                              title={item.ativo ? 'Desativar usuário' : 'Ativar usuário'}
-                              onClick={() => alternarUsuario(item)}
-                            >
-                              {item.ativo ? <IconX size={15} /> : <IconCheck size={15} />}
-                            </button>
-                          )}
+                           {item.id !== usuario.id && (
+                             <>
+                               <button
+                                 className="icon-btn sm"
+                                 title={item.ativo ? 'Desativar usuário' : 'Ativar usuário'}
+                                 onClick={() => alternarUsuario(item)}
+                               >
+                                 {item.ativo ? <IconX size={15} /> : <IconCheck size={15} />}
+                               </button>
+                               <button
+                                 className="icon-btn sm danger"
+                                 title="Excluir usuário"
+                                 aria-label={`Excluir usuário ${item.nome_completo}`}
+                                 onClick={() => excluirUsuario(item)}
+                               >
+                                 <IconTrash size={15} />
+                               </button>
+                             </>
+                           )}
                         </div>
                       </td>
                     </tr>

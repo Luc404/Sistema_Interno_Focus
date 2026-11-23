@@ -1,4 +1,9 @@
 /* ============ GERAL ============ */
+/*
+ * Utilitários e primitivas visuais reaproveitados por todas as telas:
+ * botões-link, pills de status, painéis, tabelas e botões de ícone.
+ * Manter essas regras no topo evita duplicar estilos nos módulos.
+ */
 
 .muted {
   color: var(--muted);
@@ -143,6 +148,13 @@
   border-radius: 8px;
 }
 
+/* Versão compacta usada dentro das linhas de categoria/pasta da biblioteca. */
+.icon-btn.xs {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
 .icon-btn.danger:hover {
   color: var(--red);
   border-color: rgba(251, 113, 133, 0.4);
@@ -226,6 +238,12 @@
 .status-dot.on {
   background: var(--green);
   box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15);
+}
+
+/* Banco degradado ou healthcheck indisponível no badge do dashboard. */
+.status-dot.off {
+  background: var(--red);
+  box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.15);
 }
 
 .dot-green { background: var(--green); }
@@ -335,6 +353,10 @@
 }
 
 /* ============ LOGIN ============ */
+/*
+ * Layout em duas colunas: painel institucional e formulário. O gradiente
+ * radial acompanha a cor da marca definida em `index.css` via `var(--brand)`.
+ */
 
 .login {
   min-height: 100%;
@@ -650,6 +672,10 @@
 }
 
 /* ============ SHELL ============ */
+/*
+ * Estrutura persistente após o login. Sidebar e header ficam fixos; apenas
+ * `.content` rola, preservando a navegação durante o uso dos módulos.
+ */
 
 .shell {
   display: flex;
@@ -842,6 +868,10 @@
 }
 
 /* ============ HOME ============ */
+/*
+ * Dashboard: hero com saudação e badge de saúde, grid de indicadores e
+ * três colunas de detalhes. O badge usa `.degraded` quando o banco falha.
+ */
 
 .home-hero {
   display: flex;
@@ -874,6 +904,13 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 8px 14px;
+}
+
+/* Destaque vermelho quando `/health` acusa banco com erro ou não responde. */
+.home-hero-badge.degraded {
+  color: var(--red);
+  border-color: rgba(251, 113, 133, 0.4);
+  background: rgba(251, 113, 133, 0.1);
 }
 
 .stats-grid {
@@ -1093,6 +1130,10 @@
 }
 
 /* ============ LIBRARIUM ============ */
+/*
+ * Primeiro bloco da biblioteca: sidebar de categorias/pastas e painel de
+ * arquivos. Regras adicionais da biblioteca aparecem mais adiante no arquivo.
+ */
 
 .librarium-grid {
   display: grid;
@@ -1338,12 +1379,42 @@
 }
 
 /* ============ AGENDA ============ */
+/*
+ * Grade do calendário à esquerda e lista do dia à direita. As cores dos
+ * pontinhos (verde/violeta/âmbar) identificam reunião/tarefa/mensalidade.
+ */
 
 .agenda-grid {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
   gap: 16px;
   align-items: start;
+}
+
+/* Resumo financeiro global exibido acima das listas do dia. */
+.finance-summary {
+  padding: 14px 16px;
+}
+
+.finance-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.finance-summary-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.finance-summary-grid span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.finance-summary-grid strong {
+  font-size: 14px;
 }
 
 .calendar-panel {
@@ -1482,6 +1553,10 @@
 }
 
 /* ============ BACKLOG ============ */
+/*
+ * Cabeçalho, filtros e colunas do kanban. As colunas usam `min-height`
+ * para permanecerem como alvo de soltura mesmo vazias.
+ */
 
 .backlog-head {
   display: flex;
@@ -1625,6 +1700,10 @@
 }
 
 /* ============ CHATBOTS ============ */
+/*
+ * Lista de bots à esquerda e área de conversa à direita. A altura é
+ * calculada para manter o histórico rolável dentro da viewport.
+ */
 
 .chatbots-page {
   display: grid;
@@ -1987,6 +2066,10 @@
 }
 
 /* ============ NOTEBOOKS ============ */
+/*
+ * Barra de filtros por grupo, lista de notebooks e visualização do conteúdo.
+ * O conteúdo é renderizado como texto preservando quebras de linha.
+ */
 
 .notebooks-toolbar {
   display: flex;
@@ -2197,6 +2280,10 @@
 }
 
 /* ============ TEMA ============ */
+/*
+ * Controles de troca de tema (claro/escuro/sistema) no login e no Shell.
+ * As variáveis de cor vivem em `index.css`; aqui só definimos posicionamento.
+ */
 
 .login-theme {
   position: absolute;
@@ -2309,6 +2396,10 @@
 }
 
 /* ============ RESPONSIVO ============ */
+/*
+ * Breakpoints progressivos: primeiro reduzimos grids, depois empilhamos
+ * colunas e, por fim, escondemos elementos decorativos em telas pequenas.
+ */
 
 @media (max-width: 1180px) {
   .stats-grid {
@@ -2321,6 +2412,10 @@
 
   .modules-grid {
     grid-template-columns: repeat(3, 1fr);
+  }
+
+  .finance-summary-grid {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .kanban {
@@ -2375,6 +2470,10 @@
 }
 
 /* ============ ESTADOS GERAIS (LOGIN/CARREGAMENTO) ============ */
+/*
+ * Spinners, mensagens de erro e estados vazios usados em várias telas.
+ * São globais para que o feedback visual seja consistente no app todo.
+ */
 
 /* Tela cheia exibida enquanto a sessão salva é validada. */
 .app-loading {
@@ -2417,6 +2516,13 @@
   line-height: 1.4;
 }
 
+/* Erro de uma ação local: aparece dentro do painel sem substituir a tela. */
+.form-error-inline {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
 /* Texto auxiliar da linha de ações do login. */
 .login-hint {
   font-size: 12px;
@@ -2446,6 +2552,10 @@
 }
 
 /* ============ BUSCA GLOBAL E NOTIFICAÇÕES ============ */
+/*
+ * Popovers ancorados no header. Ambos usam `position: relative` no wrapper e
+ * `position: absolute` no dropdown para não empurrar o layout do Shell.
+ */
 
 .search-wrapper,
 .notifications-wrapper {
@@ -2575,6 +2685,13 @@
   font-size: 11.5px;
 }
 
+/* Agrupa "Nova" e "Marcar todas" na mesma linha do cabeçalho. */
+.notifications-head-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
 .notifications-list {
   max-height: 360px;
   overflow-y: auto;
@@ -2622,6 +2739,10 @@
 }
 
 /* ============ BIBLIOTECA (LIBRARIUM) ============ */
+/*
+ * Complementos da biblioteca: barra superior, tabela de arquivos, cartões de
+ * links e indicador de armazenamento. Dependem das primitivas de tabela.
+ */
 
 .librarium-top {
   display: flex;
@@ -2664,6 +2785,14 @@
 .cat-row.active {
   background: color-mix(in srgb, var(--brand) 16%, transparent);
   color: var(--text);
+}
+
+/* Ações de editar/excluir dentro de uma linha de categoria ou pasta. */
+.cat-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 /* Lista de links úteis em formato de cartões. */
@@ -2731,6 +2860,10 @@
 }
 
 /* ============ MODAIS E FORMULÁRIOS ============ */
+/*
+ * Backdrop fixo com blur, cartão central e grades de campos reaproveitadas
+ * por todas as telas. `.form-actions` mantém os botões alinhados à direita.
+ */
 
 .modal-backdrop {
   position: fixed;
@@ -2889,6 +3022,10 @@
 }
 
 /* ============ EQUIPE (USUÁRIOS E SETORES) ============ */
+/*
+ * Ajustes finais das tabelas de administração: células com subtítulo,
+ * ações por linha e formulários de usuário/setor.
+ */
 
 .team-toolbar {
   display: flex;
@@ -2908,6 +3045,10 @@
 }
 
 /* ============ BACKLOG ============ */
+/*
+ * Ajustes posteriores do kanban (ações rápidas e cartões). Mantidos após as
+ * regras de equipe para sobrescrever apenas o necessário.
+ */
 
 .backlog-actions {
   display: flex;

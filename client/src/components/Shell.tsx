@@ -1,7 +1,19 @@
+/**
+ * Shell
+ *
+ * Casca da aplicação autenticada: sidebar, busca global, sino de notificações,
+ * troca de tema e formulários de perfil/senha. As seções de negócio são
+ * delegadas aos componentes filhos e trocadas pelo estado `section`.
+ */
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentType, FormEvent } from 'react'
-import { api } from '../api/client'
-import type { Notificacao, ResultadoBusca, Usuario } from '../api/types'
+import { api, ApiError } from '../api/client'
+import type {
+  Notificacao,
+  ResultadoBusca,
+  TipoNotificacao,
+  Usuario,
+} from '../api/types'
 import {
   IconBell,
   IconBook,
@@ -13,6 +25,7 @@ import {
   IconLayers,
   IconLogout,
   IconNotebook,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconTrash,
@@ -101,6 +114,16 @@ const meta: Record<Section, { title: string; subtitle: string; placeholder: stri
   },
 }
 
+/** Tipos aceitos pelo backend ao criar uma notificação. */
+const tiposNotificacao: TipoNotificacao[] = [
+  'INFO',
+  'ALERTA',
+  'SUCESSO',
+  'REUNIAO',
+  'TAREFA',
+  'FINANCEIRO',
+]
+
 /** Converte o tipo retornado pela busca global para a seção correspondente. */
 function secaoDoResultado(tipo: string): Section | null {
   switch (tipo) {
@@ -162,6 +185,17 @@ export default function Shell({
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
   const [notificacoesAbertas, setNotificacoesAbertas] = useState(false)
   const [carregandoNotificacoes, setCarregandoNotificacoes] = useState(false)
+
+  // Criação administrativa: o backend exige um destinatário por requisição.
+  const [modalNotificacao, setModalNotificacao] = useState(false)
+  const [usuariosNotificacao, setUsuariosNotificacao] = useState<Usuario[]>([])
+  const [notifUsuarioId, setNotifUsuarioId] = useState('')
+  const [notifTitulo, setNotifTitulo] = useState('')
+  const [notifMensagem, setNotifMensagem] = useState('')
+  const [notifTipo, setNotifTipo] = useState<TipoNotificacao>('INFO')
+  const [notifLink, setNotifLink] = useState('')
+  const [salvandoNotificacao, setSalvandoNotificacao] = useState(false)
+  const [erroNotificacao, setErroNotificacao] = useState<string | null>(null)
 
   // Edição do próprio perfil
   const [perfilAberto, setPerfilAberto] = useState(false)
@@ -397,6 +431,74 @@ export default function Shell({
     }
   }
 
+  /**
+   * Abre o formulário administrativo de notificação e carrega os destinatários.
+   * A lista é buscada sob demanda para não pesar a abertura do Shell.
+   */
+  async function abrirNovaNotificacao() {
+    setModalNotificacao(true)
+    setErroNotificacao(null)
+    setNotifTitulo('')
+    setNotifMensagem('')
+    setNotifTipo('INFO')
+    setNotifLink('')
+
+    try {
+      const pagina = await api.usuarios.list({ limit: 200 })
+      setUsuariosNotificacao(pagina.items)
+      setNotifUsuarioId(pagina.items[0] ? String(pagina.items[0].id) : '')
+    } catch (falha) {
+      setErroNotificacao(
+        falha instanceof ApiError
+          ? falha.message
+          : 'Não foi possível carregar os destinatários.',
+      )
+    }
+  }
+
+  /**
+   * Envia a notificação para um único destinatário.
+   * Recarregamos a lista do sino porque o administrador pode enviar para si.
+   *
+   * @param evento Evento de submit do formulário.
+   */
+  async function criarNotificacao(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    const titulo = notifTitulo.trim()
+    const mensagem = notifMensagem.trim()
+
+    if (!notifUsuarioId || !titulo || !mensagem) {
+      setErroNotificacao('Informe destinatário, título e mensagem.')
+      return
+    }
+
+    setSalvandoNotificacao(true)
+    setErroNotificacao(null)
+
+    try {
+      await api.notificacoes.create({
+        usuario_id: Number(notifUsuarioId),
+        titulo,
+        mensagem,
+        tipo: notifTipo,
+        link: notifLink.trim() || null,
+      })
+
+      const pagina = await api.notificacoes.minhas({ limit: 10 })
+      setNotificacoes(pagina.items)
+      setModalNotificacao(false)
+      setNotificacoesAbertas(true)
+    } catch (falha) {
+      setErroNotificacao(
+        falha instanceof ApiError
+          ? falha.message
+          : 'Não foi possível enviar a notificação.',
+      )
+    } finally {
+      setSalvandoNotificacao(false)
+    }
+  }
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -532,11 +634,21 @@ export default function Shell({
                       <strong>Notificações</strong>
                       <span className="muted">{naoLidas} não lida(s)</span>
                     </div>
-                    {naoLidas > 0 && (
-                      <button className="link" onClick={marcarTodasComoLidas}>
-                        <IconCheck size={14} /> Marcar todas
-                      </button>
-                    )}
+                    <div className="notifications-head-actions">
+                      {usuario.perfil === 'ADMIN' && (
+                        <button
+                          className="link"
+                          onClick={() => void abrirNovaNotificacao()}
+                        >
+                          <IconPlus size={14} /> Nova
+                        </button>
+                      )}
+                      {naoLidas > 0 && (
+                        <button className="link" onClick={marcarTodasComoLidas}>
+                          <IconCheck size={14} /> Marcar todas
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="notifications-list">
@@ -722,6 +834,96 @@ export default function Shell({
                 disabled={alterandoSenha}
               >
                 {alterandoSenha ? 'Alterando...' : 'Alterar senha'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {modalNotificacao && (
+        <Modal titulo="Nova notificação" onClose={() => setModalNotificacao(false)}>
+          <form className="form-grid" onSubmit={criarNotificacao}>
+            <label className="field">
+              <span>Destinatário</span>
+              <select
+                value={notifUsuarioId}
+                onChange={(evento) => setNotifUsuarioId(evento.target.value)}
+              >
+                {usuariosNotificacao.length === 0 && (
+                  <option value="">Nenhum usuário disponível</option>
+                )}
+                {usuariosNotificacao.map((destinatario) => (
+                  <option key={destinatario.id} value={destinatario.id}>
+                    {destinatario.nome_completo} ({destinatario.email})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span>Título</span>
+              <input
+                value={notifTitulo}
+                maxLength={200}
+                onChange={(evento) => setNotifTitulo(evento.target.value)}
+                placeholder="Ex.: Reunião confirmada"
+              />
+            </label>
+
+            <label className="field">
+              <span>Mensagem</span>
+              <textarea
+                rows={3}
+                value={notifMensagem}
+                maxLength={500}
+                onChange={(evento) => setNotifMensagem(evento.target.value)}
+                placeholder="Texto exibido no sino de notificações"
+              />
+            </label>
+
+            <div className="form-row">
+              <label className="field">
+                <span>Tipo</span>
+                <select
+                  value={notifTipo}
+                  onChange={(evento) =>
+                    setNotifTipo(evento.target.value as TipoNotificacao)
+                  }
+                >
+                  {tiposNotificacao.map((tipo) => (
+                    <option key={tipo} value={tipo}>
+                      {tipo}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Link interno (opcional)</span>
+                <input
+                  value={notifLink}
+                  onChange={(evento) => setNotifLink(evento.target.value)}
+                  placeholder="Ex.: /agenda"
+                />
+              </label>
+            </div>
+
+            {erroNotificacao && <div className="form-error">{erroNotificacao}</div>}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setModalNotificacao(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={salvandoNotificacao}
+              >
+                {salvandoNotificacao ? 'Enviando...' : 'Enviar notificação'}
               </button>
             </div>
           </form>

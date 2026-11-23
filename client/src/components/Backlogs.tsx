@@ -1,3 +1,11 @@
+/**
+ * Backlogs.tsx
+ *
+ * Responsabilidade: exibir e gerenciar o backlog do sistema em formato de
+ * kanban, com três colunas de status (pendente, em andamento e concluído).
+ * Permite filtrar por tipo/prioridade, buscar por texto, criar, editar,
+ * excluir e mover itens entre colunas via arrastar-e-soltar ou seletor.
+ */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -35,23 +43,47 @@ const tipos: { id: TipoBacklog | 'TODOS'; rotulo: string }[] = [
 
 const prioridades: PrioridadeBacklog[] = ['ALTA', 'MEDIA', 'BAIXA']
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado em uma requisição.
+ * @param padrao Mensagem para falhas de rede.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Rótulo amigável do tipo do item. */
+/**
+ * Rótulo amigável do tipo do item.
+ * O array `tipos` usa plurais para os filtros; removemos o "s" no item.
+ *
+ * @param tipo Tipo persistido no backlog.
+ * @returns Rótulo no singular.
+ */
 function rotuloTipo(tipo: TipoBacklog): string {
   const encontrado = tipos.find((item) => item.id === tipo)
   return encontrado?.rotulo.replace(/s$/, '') ?? tipo
 }
 
-/** Rótulo amigável da prioridade. */
+/**
+ * Rótulo amigável da prioridade.
+ * O backend usa `MEDIA` sem acento; a interface exige `MÉDIA`.
+ *
+ * @param prioridade Prioridade persistida no item.
+ * @returns Prioridade acentuada.
+ */
 function rotuloPrioridade(prioridade: PrioridadeBacklog): string {
   return prioridade === 'MEDIA' ? 'MÉDIA' : prioridade
 }
 
-/** Classe de cor da prioridade. */
+/**
+ * Classe de cor da prioridade.
+ * Vermelho = atenção imediata, âmbar = normal, verde = baixa.
+ *
+ * @param prioridade Prioridade persistida no item.
+ * @returns Sufixo da classe `pill-*`.
+ */
 function classePrioridade(prioridade: PrioridadeBacklog): string {
   if (prioridade === 'ALTA') return 'red'
   if (prioridade === 'MEDIA') return 'amber'

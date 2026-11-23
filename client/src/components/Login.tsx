@@ -1,3 +1,13 @@
+/**
+ * Login
+ *
+ * Tela de autenticação do sistema interno. Suporta dois fluxos:
+ * - login de um usuário já cadastrado;
+ * - criação do primeiro administrador (registro público), permitida pelo
+ *   backend apenas enquanto não houver usuários no banco.
+ * Após autenticar, persiste os tokens e entrega o usuário carregado ao pai
+ * por meio de `onLogin`.
+ */
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, saveTokens } from '../api/client'
@@ -15,6 +25,9 @@ import {
 } from './icons'
 import ThemePicker from './ThemePicker'
 
+/**
+ * Propriedades aceitas pelo componente `Login`.
+ */
 interface LoginProps {
   /** Chamado após autenticar e carregar os dados do usuário. */
   onLogin: (usuario: Usuario) => void
@@ -29,26 +42,47 @@ const modules = [
   { icon: IconNotebook, name: 'Notebooks' },
 ]
 
+/**
+ * Tela de login/registro inicial.
+ *
+ * @param props.onLogin Callback invocado com o usuário autenticado.
+ * @returns Elemento JSX da tela de autenticação.
+ */
 export default function Login({ onLogin }: LoginProps) {
+  // Alterna entre o formulário de login e o de criação do administrador inicial.
   const [modoRegistro, setModoRegistro] = useState(false)
+  // Campos controlados do formulário.
   const [nome, setNome] = useState('')
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
+  // Controla se a senha é exibida em texto puro ou mascarada.
   const [mostrarSenha, setMostrarSenha] = useState(false)
+  // Mensagem de erro exibida ao usuário; `null` quando não há erro.
   const [erro, setErro] = useState<string | null>(null)
+  // Indica que uma requisição de login/registro está em andamento.
   const [carregando, setCarregando] = useState(false)
 
   /** Alterna entre login e criação do primeiro administrador. */
   function alternarModo() {
+    // Inverte o modo atual usando a forma funcional para evitar estado defasado.
     setModoRegistro((valor) => !valor)
+    // Limpa erro e campos sensíveis ao trocar de modo.
     setErro(null)
     setNome('')
     setSenha('')
   }
 
+  /**
+   * Processa o envio do formulário: valida campos, registra (quando em modo
+   * registro), autentica, salva os tokens e carrega o perfil do usuário.
+   *
+   * @param evento Evento de submit do formulário.
+   */
   async function handleSubmit(evento: FormEvent<HTMLFormElement>) {
+    // Evita o comportamento padrão de recarregar a página.
     evento.preventDefault()
     const emailLimpo = email.trim()
+    // Validação mínima no cliente antes de chamar a API.
     if (!emailLimpo || !senha || (modoRegistro && !nome.trim())) return
 
     setErro(null)
@@ -65,6 +99,7 @@ export default function Login({ onLogin }: LoginProps) {
         })
       }
 
+      // Autentica e persiste os tokens para as próximas requisições.
       const tokens = await api.auth.login(emailLimpo, senha)
       saveTokens(tokens)
 
@@ -72,12 +107,14 @@ export default function Login({ onLogin }: LoginProps) {
       const usuario = await api.auth.me()
       onLogin(usuario)
     } catch (error) {
+      // Usa a mensagem da API quando disponível; caso contrário, texto genérico.
       setErro(
         error instanceof ApiError
           ? error.message
           : 'Não foi possível acessar o sistema. Tente novamente.',
       )
     } finally {
+      // Garante que o botão volte ao estado normal independentemente do resultado.
       setCarregando(false)
     }
   }

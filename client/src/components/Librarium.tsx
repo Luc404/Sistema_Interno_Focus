@@ -1,3 +1,18 @@
+/**
+ * Librarium
+ *
+ * Responsabilidade: renderizar a "Biblioteca" da aplicação, permitindo que a
+ * equipe consulte e gerencie arquivos e links úteis. A tela é dividida em duas
+ * abas (Arquivos e Links), com filtros por categoria/pasta, busca local,
+ * upload/download de arquivos, cadastro de links e criação de categorias e
+ * pastas (estas últimas restritas a administradores).
+ *
+ * Observações gerais:
+ * - Todas as chamadas de rede passam pelo cliente `api`.
+ * - O controle de permissão de exclusão é feito localmente por `podeExcluir`.
+ * - A listagem é recarregada através do estado `versao`, incrementado após
+ *   cada mutação (upload, exclusão, criação etc.).
+ */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -7,6 +22,7 @@ import {
   IconCalendar,
   IconChevronRight,
   IconDownload,
+  IconEdit,
   IconFile,
   IconFolder,
   IconLink,
@@ -17,17 +33,34 @@ import {
   IconUsers,
 } from './icons'
 
+/**
+ * Props aceitas pelo componente `Librarium`.
+ */
 interface LibrariumProps {
   /** Usuário autenticado, usado para exibir ações permitidas. */
   usuario: Usuario
 }
 
-/** Converte um erro desconhecido em uma mensagem legível. */
+/**
+ * Converte um erro desconhecido em uma mensagem legível para o usuário.
+ *
+ * @param erro - Erro capturado (pode ser `ApiError` ou qualquer outro valor).
+ * @param padrao - Mensagem de fallback quando o erro não é um `ApiError`.
+ * @returns A mensagem do `ApiError` ou a mensagem padrão informada.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Extrai uma extensão curta a partir do título ou do MIME type. */
+/**
+ * Extrai uma extensão curta a partir do título ou, como fallback, do MIME type.
+ *
+ * A extensão é usada para exibir o badge colorido e o rótulo do tipo de arquivo
+ * na tabela. Quando não é possível identificar, retorna `"file"`.
+ *
+ * @param arquivo - Arquivo cujo tipo será inferido.
+ * @returns Extensão em minúsculas (ex.: `"pdf"`, `"png"`) ou `"file"`.
+ */
 function extensaoDoArquivo(arquivo: Arquivo): string {
   const partes = arquivo.titulo.split('.')
   if (partes.length > 1) {
@@ -45,7 +78,12 @@ function extensaoDoArquivo(arquivo: Arquivo): string {
   return 'file'
 }
 
-/** Classe de cor do badge conforme o tipo do arquivo. */
+/**
+ * Define a classe CSS de cor do badge conforme o tipo/extensão do arquivo.
+ *
+ * @param tipo - Extensão/tipo do arquivo (ex.: `"pdf"`, `"zip"`).
+ * @returns Nome da classe CSS de estilo do badge.
+ */
 function classeDoTipo(tipo: string): string {
   switch (tipo) {
     case 'pdf':
@@ -64,7 +102,12 @@ function classeDoTipo(tipo: string): string {
   }
 }
 
-/** Formata bytes em uma unidade amigável. */
+/**
+ * Formata uma quantidade de bytes em uma unidade amigável (B, KB, MB, GB, TB).
+ *
+ * @param bytes - Tamanho em bytes.
+ * @returns String formatada em pt-BR com uma casa decimal quando necessário.
+ */
 function formatarTamanho(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   const unidades = ['KB', 'MB', 'GB', 'TB']
@@ -79,7 +122,12 @@ function formatarTamanho(bytes: number): string {
   return `${valor.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${unidades[indice]}`
 }
 
-/** Formata datas ISO em formato curto brasileiro. */
+/**
+ * Formata uma data ISO em formato curto brasileiro (ex.: "04 de nov. de 2026").
+ *
+ * @param iso - Data em formato ISO 8601.
+ * @returns Data formatada para exibição.
+ */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -88,7 +136,15 @@ function formatarData(iso: string): string {
   })
 }
 
-/** Normaliza uma URL digitada pelo usuário. */
+/**
+ * Normaliza uma URL digitada pelo usuário.
+ *
+ * Remove espaços nas extremidades e adiciona o prefixo `https://` quando o
+ * usuário não informa um protocolo `http`/`https`.
+ *
+ * @param valor - URL bruta digitada no formulário.
+ * @returns URL normalizada ou string vazia quando nada foi informado.
+ */
 function normalizarUrl(valor: string): string {
   const url = valor.trim()
   if (!url) return ''
@@ -127,6 +183,14 @@ export default function Librarium({ usuario }: LibrariumProps) {
   const [enviando, setEnviando] = useState(false)
   const [erroUpload, setErroUpload] = useState<string | null>(null)
 
+  // Edição de metadados do arquivo (o conteúdo binário nunca é reenviado).
+  const [editandoArquivo, setEditandoArquivo] = useState<Arquivo | null>(null)
+  const [tituloArquivoEdicao, setTituloArquivoEdicao] = useState('')
+  const [categoriaArquivoEdicao, setCategoriaArquivoEdicao] = useState('')
+  const [pastaArquivoEdicao, setPastaArquivoEdicao] = useState('')
+  const [salvandoArquivo, setSalvandoArquivo] = useState(false)
+  const [erroEdicaoArquivo, setErroEdicaoArquivo] = useState<string | null>(null)
+
   // Formulário de link
   const [modalLink, setModalLink] = useState(false)
   const [tituloLink, setTituloLink] = useState('')
@@ -135,6 +199,8 @@ export default function Librarium({ usuario }: LibrariumProps) {
   const [categoriaLink, setCategoriaLink] = useState('')
   const [salvandoLink, setSalvandoLink] = useState(false)
   const [erroLink, setErroLink] = useState<string | null>(null)
+  // Reaproveita o formulário de criação; `null` significa "novo link".
+  const [editandoLink, setEditandoLink] = useState<Link | null>(null)
 
   // Formulário de categoria
   const [modalCategoria, setModalCategoria] = useState(false)
@@ -142,6 +208,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
   const [descricaoCategoria, setDescricaoCategoria] = useState('')
   const [salvandoCategoria, setSalvandoCategoria] = useState(false)
   const [erroCategoria, setErroCategoria] = useState<string | null>(null)
+  const [editandoCategoria, setEditandoCategoria] = useState<Categoria | null>(null)
 
   // Formulário de pasta
   const [modalPasta, setModalPasta] = useState(false)
@@ -149,6 +216,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
   const [descricaoPasta, setDescricaoPasta] = useState('')
   const [salvandoPasta, setSalvandoPasta] = useState(false)
   const [erroPasta, setErroPasta] = useState<string | null>(null)
+  const [editandoPasta, setEditandoPasta] = useState<Pasta | null>(null)
 
   const ehAdmin = usuario.perfil === 'ADMIN'
   const mostrarContagens = !busca && filtroCategoria === null && filtroPasta === null
@@ -318,6 +386,49 @@ export default function Librarium({ usuario }: LibrariumProps) {
     }
   }
 
+  /**
+   * Abre o modal de edição de metadados do arquivo.
+   * Como o upload binário é caro, alteramos apenas título/categoria/pasta via
+   * PATCH; o arquivo em si permanece no servidor.
+   *
+   * @param arquivo Arquivo selecionado na tabela.
+   */
+  function abrirEdicaoArquivo(arquivo: Arquivo) {
+    setEditandoArquivo(arquivo)
+    setTituloArquivoEdicao(arquivo.titulo)
+    setCategoriaArquivoEdicao(arquivo.categoria_id ? String(arquivo.categoria_id) : '')
+    setPastaArquivoEdicao(arquivo.pasta_id ? String(arquivo.pasta_id) : '')
+    setErroEdicaoArquivo(null)
+  }
+
+  /** Persiste a edição de metadados usando `PATCH /arquivos/{id}`. */
+  async function salvarEdicaoArquivo(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    if (!editandoArquivo) return
+
+    const titulo = tituloArquivoEdicao.trim()
+    if (!titulo) {
+      setErroEdicaoArquivo('Informe o título do arquivo.')
+      return
+    }
+
+    setSalvandoArquivo(true)
+    setErroEdicaoArquivo(null)
+    try {
+      await api.arquivos.update(editandoArquivo.id, {
+        titulo,
+        categoria_id: categoriaArquivoEdicao ? Number(categoriaArquivoEdicao) : null,
+        pasta_id: pastaArquivoEdicao ? Number(pastaArquivoEdicao) : null,
+      })
+      setEditandoArquivo(null)
+      recarregar()
+    } catch (falha) {
+      setErroEdicaoArquivo(mensagemDeErro(falha, 'Não foi possível atualizar o arquivo.'))
+    } finally {
+      setSalvandoArquivo(false)
+    }
+  }
+
   /** Exclui um arquivo após confirmação. */
   async function excluirArquivo(arquivo: Arquivo) {
     if (!window.confirm(`Excluir o arquivo "${arquivo.titulo}"?`)) return
@@ -329,17 +440,22 @@ export default function Librarium({ usuario }: LibrariumProps) {
     }
   }
 
-  /** Abre o modal de criação de link com os campos limpos. */
-  function abrirLink() {
-    setTituloLink('')
-    setUrlLink('')
-    setDescricaoLink('')
-    setCategoriaLink('')
+  /**
+   * Abre o modal de link. Com argumento, prepara edição; sem argumento, criação.
+   *
+   * @param link Link existente, quando o usuário clicou em "Editar".
+   */
+  function abrirLink(link?: Link) {
+    setEditandoLink(link ?? null)
+    setTituloLink(link?.titulo ?? '')
+    setUrlLink(link?.url ?? '')
+    setDescricaoLink(link?.descricao ?? '')
+    setCategoriaLink(link?.categoria ?? '')
     setErroLink(null)
     setModalLink(true)
   }
 
-  /** Cria um link útil. */
+  /** Cria ou atualiza um link útil, conforme `editandoLink`. */
   async function criarLink(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
     const titulo = tituloLink.trim()
@@ -353,17 +469,28 @@ export default function Librarium({ usuario }: LibrariumProps) {
     setSalvandoLink(true)
     setErroLink(null)
 
+    const dados = {
+      titulo,
+      url,
+      descricao: descricaoLink.trim() || null,
+      categoria: categoriaLink.trim() || null,
+    }
+
     try {
-      await api.links.create({
-        titulo,
-        url,
-        descricao: descricaoLink.trim() || null,
-        categoria: categoriaLink.trim() || null,
-      })
+      if (editandoLink) {
+        await api.links.update(editandoLink.id, dados)
+      } else {
+        await api.links.create(dados)
+      }
       setModalLink(false)
       recarregar()
     } catch (falha) {
-      setErroLink(mensagemDeErro(falha, 'Não foi possível criar o link.'))
+      setErroLink(
+        mensagemDeErro(
+          falha,
+          editandoLink ? 'Não foi possível atualizar o link.' : 'Não foi possível criar o link.',
+        ),
+      )
     } finally {
       setSalvandoLink(false)
     }
@@ -380,7 +507,20 @@ export default function Librarium({ usuario }: LibrariumProps) {
     }
   }
 
-  /** Cria uma nova categoria (somente administradores). */
+  /**
+   * Abre o modal de categoria em modo criação ou edição.
+   *
+   * @param categoria Categoria existente, se houver.
+   */
+  function abrirCategoria(categoria?: Categoria) {
+    setEditandoCategoria(categoria ?? null)
+    setNomeCategoria(categoria?.nome ?? '')
+    setDescricaoCategoria(categoria?.descricao ?? '')
+    setErroCategoria(null)
+    setModalCategoria(true)
+  }
+
+  /** Cria ou atualiza uma categoria (somente administradores). */
   async function criarCategoria(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
     const nome = nomeCategoria.trim()
@@ -389,26 +529,65 @@ export default function Librarium({ usuario }: LibrariumProps) {
       return
     }
 
+    const dados = { nome, descricao: descricaoCategoria.trim() || null }
     setSalvandoCategoria(true)
     setErroCategoria(null)
 
     try {
-      const categoria = await api.categorias.create({
-        nome,
-        descricao: descricaoCategoria.trim() || null,
-      })
-      setCategorias((itens) => [...itens, categoria])
+      if (editandoCategoria) {
+        const atualizada = await api.categorias.update(editandoCategoria.id, dados)
+        // Substitui em vez de acrescentar para não duplicar a categoria na sidebar.
+        setCategorias((itens) =>
+          itens.map((item) => (item.id === atualizada.id ? atualizada : item)),
+        )
+      } else {
+        const categoria = await api.categorias.create(dados)
+        setCategorias((itens) => [...itens, categoria])
+      }
       setModalCategoria(false)
-      setNomeCategoria('')
-      setDescricaoCategoria('')
     } catch (falha) {
-      setErroCategoria(mensagemDeErro(falha, 'Não foi possível criar a categoria.'))
+      setErroCategoria(
+        mensagemDeErro(
+          falha,
+          editandoCategoria
+            ? 'Não foi possível atualizar a categoria.'
+            : 'Não foi possível criar a categoria.',
+        ),
+      )
     } finally {
       setSalvandoCategoria(false)
     }
   }
 
-  /** Cria uma nova pasta (somente administradores). */
+  /** Remove uma categoria administrativa após confirmação. */
+  async function excluirCategoria(categoria: Categoria) {
+    if (!ehAdmin) return
+    if (!window.confirm(`Excluir a categoria "${categoria.nome}"?`)) return
+
+    try {
+      await api.categorias.remove(categoria.id)
+      setCategorias((itens) => itens.filter((item) => item.id !== categoria.id))
+      if (filtroCategoria === categoria.id) setFiltroCategoria(null)
+      recarregar()
+    } catch (falha) {
+      setErro(mensagemDeErro(falha, 'Não foi possível excluir a categoria.'))
+    }
+  }
+
+  /**
+   * Abre o modal de pasta em modo criação ou edição.
+   *
+   * @param pasta Pasta existente, se houver.
+   */
+  function abrirPasta(pasta?: Pasta) {
+    setEditandoPasta(pasta ?? null)
+    setNomePasta(pasta?.nome ?? '')
+    setDescricaoPasta(pasta?.descricao ?? '')
+    setErroPasta(null)
+    setModalPasta(true)
+  }
+
+  /** Cria ou atualiza uma pasta (somente administradores). */
   async function criarPasta(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
     const nome = nomePasta.trim()
@@ -417,22 +596,47 @@ export default function Librarium({ usuario }: LibrariumProps) {
       return
     }
 
+    const dados = { nome, descricao: descricaoPasta.trim() || null }
     setSalvandoPasta(true)
     setErroPasta(null)
 
     try {
-      const pasta = await api.pastas.create({
-        nome,
-        descricao: descricaoPasta.trim() || null,
-      })
-      setPastas((itens) => [...itens, pasta])
+      if (editandoPasta) {
+        const atualizada = await api.pastas.update(editandoPasta.id, dados)
+        setPastas((itens) =>
+          itens.map((item) => (item.id === atualizada.id ? atualizada : item)),
+        )
+      } else {
+        const pasta = await api.pastas.create(dados)
+        setPastas((itens) => [...itens, pasta])
+      }
       setModalPasta(false)
-      setNomePasta('')
-      setDescricaoPasta('')
     } catch (falha) {
-      setErroPasta(mensagemDeErro(falha, 'Não foi possível criar a pasta.'))
+      setErroPasta(
+        mensagemDeErro(
+          falha,
+          editandoPasta
+            ? 'Não foi possível atualizar a pasta.'
+            : 'Não foi possível criar a pasta.',
+        ),
+      )
     } finally {
       setSalvandoPasta(false)
+    }
+  }
+
+  /** Remove uma pasta administrativa após confirmação. */
+  async function excluirPasta(pasta: Pasta) {
+    if (!ehAdmin) return
+    if (!window.confirm(`Excluir a pasta "${pasta.nome}"?`)) return
+
+    try {
+      await api.pastas.remove(pasta.id)
+      setPastas((itens) => itens.filter((item) => item.id !== pasta.id))
+      if (filtroPasta === pasta.id) setFiltroPasta(null)
+      recarregar()
+    } catch (falha) {
+      setErro(mensagemDeErro(falha, 'Não foi possível excluir a pasta.'))
     }
   }
 
@@ -471,7 +675,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
               <IconUpload size={16} /> Enviar arquivo
             </button>
           ) : (
-            <button className="btn-primary" onClick={abrirLink}>
+            <button className="btn-primary" onClick={() => abrirLink()}>
               <IconPlus size={16} /> Novo link
             </button>
           )}
@@ -488,12 +692,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                   {ehAdmin && (
                     <button
                       className="cat-add"
-                      onClick={() => {
-                        setNomeCategoria('')
-                        setDescricaoCategoria('')
-                        setErroCategoria(null)
-                        setModalCategoria(true)
-                      }}
+                      onClick={() => abrirCategoria()}
                       title="Nova categoria"
                     >
                       <IconPlus size={14} />
@@ -528,6 +727,32 @@ export default function Librarium({ usuario }: LibrariumProps) {
                           <IconTag size={17} /> {categoria.nome}
                         </span>
                         {mostrarContagens && total > 0 && <b>{total}</b>}
+                        {ehAdmin && (
+                          <span className="cat-actions">
+                            <button
+                              className="icon-btn xs"
+                              title="Editar categoria"
+                              aria-label={`Editar categoria ${categoria.nome}`}
+                              onClick={(evento) => {
+                                evento.stopPropagation()
+                                abrirCategoria(categoria)
+                              }}
+                            >
+                              <IconEdit size={13} />
+                            </button>
+                            <button
+                              className="icon-btn xs danger"
+                              title="Excluir categoria"
+                              aria-label={`Excluir categoria ${categoria.nome}`}
+                              onClick={(evento) => {
+                                evento.stopPropagation()
+                                void excluirCategoria(categoria)
+                              }}
+                            >
+                              <IconTrash size={13} />
+                            </button>
+                          </span>
+                        )}
                       </li>
                     )
                   })}
@@ -540,12 +765,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                   {ehAdmin && (
                     <button
                       className="cat-add"
-                      onClick={() => {
-                        setNomePasta('')
-                        setDescricaoPasta('')
-                        setErroPasta(null)
-                        setModalPasta(true)
-                      }}
+                      onClick={() => abrirPasta()}
                       title="Nova pasta"
                     >
                       <IconPlus size={14} />
@@ -579,6 +799,32 @@ export default function Librarium({ usuario }: LibrariumProps) {
                           <IconFolder size={17} /> {pasta.nome}
                         </span>
                         {mostrarContagens && total > 0 && <b>{total}</b>}
+                        {ehAdmin && (
+                          <span className="cat-actions">
+                            <button
+                              className="icon-btn xs"
+                              title="Editar pasta"
+                              aria-label={`Editar pasta ${pasta.nome}`}
+                              onClick={(evento) => {
+                                evento.stopPropagation()
+                                abrirPasta(pasta)
+                              }}
+                            >
+                              <IconEdit size={13} />
+                            </button>
+                            <button
+                              className="icon-btn xs danger"
+                              title="Excluir pasta"
+                              aria-label={`Excluir pasta ${pasta.nome}`}
+                              onClick={(evento) => {
+                                evento.stopPropagation()
+                                void excluirPasta(pasta)
+                              }}
+                            >
+                              <IconTrash size={13} />
+                            </button>
+                          </span>
+                        )}
                       </li>
                     )
                   })}
@@ -715,6 +961,15 @@ export default function Librarium({ usuario }: LibrariumProps) {
                                 </button>
                                 {podeExcluir(arquivo.usuario_id) && (
                                   <button
+                                    className="icon-btn sm"
+                                    title="Editar metadados"
+                                    onClick={() => abrirEdicaoArquivo(arquivo)}
+                                  >
+                                    <IconEdit size={15} />
+                                  </button>
+                                )}
+                                {podeExcluir(arquivo.usuario_id) && (
+                                  <button
                                     className="icon-btn sm danger"
                                     title="Excluir"
                                     onClick={() => excluirArquivo(arquivo)}
@@ -778,13 +1033,22 @@ export default function Librarium({ usuario }: LibrariumProps) {
                         </em>
                       </div>
                       {podeExcluir(link.usuario_id) && (
-                        <button
-                          className="icon-btn sm danger"
-                          title="Excluir link"
-                          onClick={() => excluirLink(link)}
-                        >
-                          <IconTrash size={15} />
-                        </button>
+                        <div className="row-actions">
+                          <button
+                            className="icon-btn sm"
+                            title="Editar link"
+                            onClick={() => abrirLink(link)}
+                          >
+                            <IconEdit size={15} />
+                          </button>
+                          <button
+                            className="icon-btn sm danger"
+                            title="Excluir link"
+                            onClick={() => excluirLink(link)}
+                          >
+                            <IconTrash size={15} />
+                          </button>
+                        </div>
                       )}
                     </article>
                   ))}
@@ -878,8 +1142,71 @@ export default function Librarium({ usuario }: LibrariumProps) {
         </Modal>
       )}
 
+      {editandoArquivo && (
+        <Modal
+          titulo="Editar metadados do arquivo"
+          onClose={() => setEditandoArquivo(null)}
+        >
+          <form className="form-grid" onSubmit={salvarEdicaoArquivo}>
+            <label className="field">
+              <span>Título</span>
+              <input
+                value={tituloArquivoEdicao}
+                onChange={(evento) => setTituloArquivoEdicao(evento.target.value)}
+              />
+            </label>
+            <div className="form-row">
+              <label className="field">
+                <span>Categoria</span>
+                <select
+                  value={categoriaArquivoEdicao}
+                  onChange={(evento) => setCategoriaArquivoEdicao(evento.target.value)}
+                >
+                  <option value="">Sem categoria</option>
+                  {categorias.map((categoria) => (
+                    <option key={categoria.id} value={categoria.id}>
+                      {categoria.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Pasta</span>
+                <select
+                  value={pastaArquivoEdicao}
+                  onChange={(evento) => setPastaArquivoEdicao(evento.target.value)}
+                >
+                  <option value="">Sem pasta</option>
+                  {pastas.map((pasta) => (
+                    <option key={pasta.id} value={pasta.id}>
+                      {pasta.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {erroEdicaoArquivo && <div className="form-error">{erroEdicaoArquivo}</div>}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setEditandoArquivo(null)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn-primary" disabled={salvandoArquivo}>
+                {salvandoArquivo ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {modalLink && (
-        <Modal titulo="Novo link útil" onClose={() => setModalLink(false)}>
+        <Modal
+          titulo={editandoLink ? 'Editar link útil' : 'Novo link útil'}
+          onClose={() => setModalLink(false)}
+        >
           <form className="form-grid" onSubmit={criarLink}>
             <label className="field">
               <span>Título</span>
@@ -928,7 +1255,11 @@ export default function Librarium({ usuario }: LibrariumProps) {
                 Cancelar
               </button>
               <button type="submit" className="btn-primary" disabled={salvandoLink}>
-                {salvandoLink ? 'Salvando...' : 'Salvar link'}
+                {salvandoLink
+                  ? 'Salvando...'
+                  : editandoLink
+                    ? 'Salvar alterações'
+                    : 'Salvar link'}
               </button>
             </div>
           </form>
@@ -936,7 +1267,10 @@ export default function Librarium({ usuario }: LibrariumProps) {
       )}
 
       {modalCategoria && (
-        <Modal titulo="Nova categoria" onClose={() => setModalCategoria(false)}>
+        <Modal
+          titulo={editandoCategoria ? 'Editar categoria' : 'Nova categoria'}
+          onClose={() => setModalCategoria(false)}
+        >
           <form className="form-grid" onSubmit={criarCategoria}>
             <label className="field">
               <span>Nome</span>
@@ -969,7 +1303,11 @@ export default function Librarium({ usuario }: LibrariumProps) {
                 Cancelar
               </button>
               <button type="submit" className="btn-primary" disabled={salvandoCategoria}>
-                {salvandoCategoria ? 'Salvando...' : 'Criar categoria'}
+                {salvandoCategoria
+                  ? 'Salvando...'
+                  : editandoCategoria
+                    ? 'Salvar alterações'
+                    : 'Criar categoria'}
               </button>
             </div>
           </form>
@@ -977,7 +1315,10 @@ export default function Librarium({ usuario }: LibrariumProps) {
       )}
 
       {modalPasta && (
-        <Modal titulo="Nova pasta" onClose={() => setModalPasta(false)}>
+        <Modal
+          titulo={editandoPasta ? 'Editar pasta' : 'Nova pasta'}
+          onClose={() => setModalPasta(false)}
+        >
           <form className="form-grid" onSubmit={criarPasta}>
             <label className="field">
               <span>Nome</span>
@@ -1006,7 +1347,11 @@ export default function Librarium({ usuario }: LibrariumProps) {
                 Cancelar
               </button>
               <button type="submit" className="btn-primary" disabled={salvandoPasta}>
-                {salvandoPasta ? 'Salvando...' : 'Criar pasta'}
+                {salvandoPasta
+                  ? 'Salvando...'
+                  : editandoPasta
+                    ? 'Salvar alterações'
+                    : 'Criar pasta'}
               </button>
             </div>
           </form>

@@ -11,14 +11,17 @@ import type { ComponentType } from 'react'
 import { api, ApiError } from '../api/client'
 import type {
   DashboardResumo,
+  SaudeResumo,
   Setor,
   TarefaPessoal,
   Usuario,
 } from '../api/types'
 import {
+  IconAlert,
   IconBot,
   IconCalendar,
   IconChart,
+  IconCheck,
   IconChevronRight,
   IconFile,
   IconFolder,
@@ -32,6 +35,10 @@ import type { Section } from './Shell'
 interface DashboardProps {
   /** Usuário autenticado, usado na saudação e no painel de equipe. */
   usuario: Usuario
+  /**
+   * Navega para outra seção do Shell.
+   * O dashboard não conhece o estado do Shell, apenas pede a troca de tela.
+   */
   onNavigate: (s: Section) => void
 }
 
@@ -57,21 +64,40 @@ const modules: {
   },
 ]
 
-/** Converte um status técnico em texto amigável para a interface. */
+/**
+ * Converte um status técnico em texto amigável para a interface.
+ * Mantemos uma função própria (em vez de usar o valor bruto) porque o backend
+ * usa underscores, que não devem aparecer na interface.
+ *
+ * @param status Status persistido na tarefa.
+ * @returns Rótulo legível em português.
+ */
 function labelStatusTarefa(status: TarefaPessoal['status']): string {
   if (status === 'EM_ANDAMENTO') return 'EM ANDAMENTO'
   if (status === 'CONCLUIDA') return 'CONCLUÍDA'
   return 'PENDENTE'
 }
 
-/** Retorna a classe visual do pill conforme o status da tarefa. */
+/**
+ * Retorna a classe visual do pill conforme o status da tarefa.
+ * Cada cor tem significado próprio: azul = andamento, verde = pronto,
+ * âmbar = aguardando ação.
+ *
+ * @param status Status persistido na tarefa.
+ * @returns Nome da classe CSS do pill.
+ */
 function pillTarefa(status: TarefaPessoal['status']): string {
   if (status === 'EM_ANDAMENTO') return 'pill-blue'
   if (status === 'CONCLUIDA') return 'pill-green'
   return 'pill-amber'
 }
 
-/** Formata apenas o horário de uma data ISO. */
+/**
+ * Formata apenas o horário de uma data ISO.
+ *
+ * @param iso Data/hora no formato devolvido pela API.
+ * @returns Horário no padrão brasileiro (ex.: "09:30").
+ */
 function hora(iso: string): string {
   return new Date(iso).toLocaleTimeString('pt-BR', {
     hour: '2-digit',
@@ -79,7 +105,13 @@ function hora(iso: string): string {
   })
 }
 
-/** Formata dia e mês abreviado de uma data ISO. */
+/**
+ * Formata dia e mês abreviado de uma data ISO.
+ * A abreviatura mantém a linha da reunião curta o suficiente para o painel.
+ *
+ * @param iso Data/hora no formato devolvido pela API.
+ * @returns Data curta (ex.: "23 de nov.").
+ */
 function diaMes(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -92,10 +124,24 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
   const [resumo, setResumo] = useState<DashboardResumo | null>(null)
   const [tarefas, setTarefas] = useState<TarefaPessoal[]>([])
   const [setores, setSetores] = useState<Setor[]>([])
+  // Saúde do serviço vem de /health, fora do prefixo /api da API de negócio.
+  const [saude, setSaude] = useState<SaudeResumo | null>(null)
+  // `true` quando nem o healthcheck respondeu: tratamos como banco degradado.
+  const [saudeIndisponivel, setSaudeIndisponivel] = useState(false)
+  // Identificador da tarefa cujo status está sendo alterado (evita cliques duplos).
+  const [tarefaAlterando, setTarefaAlterando] = useState<number | null>(null)
+  // Erro de mutação fica separado do erro de carregamento: não apaga o painel.
+  const [erroTarefa, setErroTarefa] = useState<string | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(true)
 
-  // Carrega em paralelo os indicadores, as tarefas do usuário e os setores.
+  /**
+   * Carrega em paralelo os indicadores, as tarefas do usuário, os setores e o
+   * healthcheck. O Parallel evita quatro esperas sequenciais na abertura.
+   *
+   * O healthcheck tem tratamento de erro isolado (`catch => null`) porque uma
+   * falha nele não pode impedir o restante do painel de aparecer.
+   */
   useEffect(() => {
     let ativo = true
 
@@ -104,16 +150,19 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
       setErro(null)
 
       try {
-        const [dadosResumo, paginaTarefas, paginaSetores] = await Promise.all([
+        const [dadosResumo, paginaTarefas, paginaSetores, dadosSaude] = await Promise.all([
           api.dashboard.resumo(),
           api.tarefas.minhas({ limit: 5 }),
           api.setores.list({ limit: 6, status: 'ATIVO' }),
+          api.health().catch(() => null),
         ])
 
         if (!ativo) return
         setResumo(dadosResumo)
         setTarefas(paginaTarefas.items)
         setSetores(paginaSetores.items)
+        setSaude(dadosSaude)
+        setSaudeIndisponivel(dadosSaude === null)
       } catch (error) {
         if (!ativo) return
         setErro(
@@ -128,12 +177,48 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
 
     void carregar()
     return () => {
+      // Ignora respostas que chegarem depois da troca de seção/desmontagem.
       ativo = false
     }
   }, [])
 
+  /**
+   * Alterna a conclusão de uma tarefa diretamente no dashboard.
+   * A lista é atualizada no estado local com a resposta da API para que o
+   * checkbox reflita o status persistido sem depender de um recarregamento.
+   *
+   * @param tarefa Tarefa cujo checkbox foi clicado.
+   */
+  async function alternarTarefa(tarefa: TarefaPessoal) {
+    // Ignora cliques repetidos enquanto a requisição anterior não termina.
+    if (tarefaAlterando !== null) return
+    const novoStatus: TarefaPessoal['status'] =
+      tarefa.status === 'CONCLUIDA' ? 'PENDENTE' : 'CONCLUIDA'
+
+    setTarefaAlterando(tarefa.id)
+    try {
+      const atualizada = await api.tarefas.status(tarefa.id, novoStatus)
+      setTarefas((itens) =>
+        itens.map((item) => (item.id === atualizada.id ? atualizada : item)),
+      )
+    } catch (error) {
+      // Erro local: mantém o restante do painel visível para o usuário.
+      setErroTarefa(
+        error instanceof ApiError
+          ? error.message
+          : 'Não foi possível atualizar a tarefa.',
+      )
+    } finally {
+      setTarefaAlterando(null)
+    }
+  }
+
   // Usa apenas o primeiro nome na saudação para tornar o texto mais pessoal.
   const primeiroNome = usuario.nome_completo.split(' ')[0]
+
+  // O status do badge depende do banco, não apenas do processo HTTP: uma API
+  // online com banco indisponível também precisa ser sinalizada como degradada.
+  const bancoOperacional = !saudeIndisponivel && saude?.banco === 'ok'
 
   // Cards de indicadores montados a partir do resumo carregado da API.
   const stats = [
@@ -198,12 +283,27 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
           <h2>Olá, {primeiroNome}.</h2>
           <p>Veja o que está acontecendo hoje na Focus Solutions.</p>
         </div>
-        <div className="home-hero-badge">
-          <span className="status-dot on" />
-          Todos os sistemas operando
+        {/*
+          Badge de saúde: `aria-live` avisa leitores de tela sobre mudanças.
+          O título (tooltip) expõe detalhes do /health sem poluir a interface.
+        */}
+        <div
+          className={`home-hero-badge${bancoOperacional ? '' : ' degraded'}`}
+          role="status"
+          aria-live="polite"
+          title={
+            saude
+              ? `ambiente: ${saude.ambiente} · versão: ${saude.versao} · banco: ${saude.banco}`
+              : 'Não foi possível consultar o healthcheck'
+          }
+        >
+          <span className={`status-dot${bancoOperacional ? ' on' : ' off'}`} />
+          {bancoOperacional ? 'Sistemas operando' : 'Banco degradado'}
+          {bancoOperacional ? <IconCheck size={14} /> : <IconAlert size={14} />}
         </div>
       </div>
 
+      {/* Indicadores usam valores zerados enquanto o resumo não chega, evitando layout vazio. */}
       <section className="stats-grid">
         {stats.map((stat) => {
           const Icone = stat.icon
@@ -221,6 +321,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
         })}
       </section>
 
+      {/* Três colunas complementares: agenda, execução pessoal e visão de equipe. */}
       <div className="home-columns">
         <section className="panel">
           <div className="panel-head">
@@ -253,16 +354,35 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
               Ver todas <IconChevronRight size={15} />
             </button>
           </div>
+          {erroTarefa && (
+            <p className="form-error form-error-inline" role="alert">
+              {erroTarefa}
+            </p>
+          )}
           <div className="list">
             {tarefas.length === 0 && (
               <div className="empty-inline">Nenhuma tarefa cadastrada.</div>
             )}
             {tarefas.map((tarefa) => (
               <div className="list-row" key={tarefa.id}>
-                <span
+                {/*
+                  Botão real (e não apenas um span decorativo) para permitir
+                  conclusão por mouse, teclado e leitor de tela.
+                */}
+                <button
+                  type="button"
                   className={`checkbox${tarefa.status === 'CONCLUIDA' ? ' checked' : ''}`}
-                  aria-hidden="true"
-                />
+                  onClick={() => void alternarTarefa(tarefa)}
+                  disabled={tarefaAlterando !== null}
+                  aria-label={
+                    tarefa.status === 'CONCLUIDA'
+                      ? `Reabrir tarefa ${tarefa.titulo}`
+                      : `Concluir tarefa ${tarefa.titulo}`
+                  }
+                  aria-pressed={tarefa.status === 'CONCLUIDA'}
+                >
+                  {tarefa.status === 'CONCLUIDA' && <IconCheck size={12} />}
+                </button>
                 <div className="list-row-body">
                   <strong className={tarefa.status === 'CONCLUIDA' ? 'strike' : ''}>
                     {tarefa.titulo}
