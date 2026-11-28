@@ -41,7 +41,8 @@ Confirmado:
 - PostgreSQL local responde `SELECT 1 = 1`.
 - Banco tem **16 tabelas**.
 - `usuarios.token_version` existe.
-- `alembic_version` contém apenas a revisão atual: `['c7a9f2e4b1d3']`. Isso é correto: a tabela guarda o head, não o histórico completo.
+- `alembic_version` contém apenas a revisão atual: `['e5b7c9d1f2a4']`. Isso é correto: a tabela guarda o head, não o histórico completo.
+- `usuarios.senha_hash` foi ampliado para `VARCHAR(255)`, comportando hashes bcrypt de 60 caracteres.
 - `app/main.py:127-150` responde `/health` com `"banco": "ok"`.
 
 Comandos de conferência sem expor segredos:
@@ -69,42 +70,30 @@ with engine.connect() as conn:
 PY
 ```
 
-Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['c7a9f2e4b1d3']`.
+Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['e5b7c9d1f2a4']`.
 
 ---
 
 # 2. O que falta fazer
 
-## 2.1 Escolher um administrador — decisão necessária
+## 2.1 Administrador e senhas — resolvido
 
-O banco real **não tem nenhum usuário `ADMIN`**. Tem 2 usuários `MEMBRO`:
+- `lucas@example.com` foi promovido a `ADMIN`.
+- `lucas2@example.com` permanece como `MEMBRO`.
+- As duas senhas foram redefinidas e entregues ao usuário fora deste documento. Por segurança, **não são registradas aqui nem no Git**.
+- `token_version` de ambas as contas foi incrementado, revogando sessões antigas emitidas com as senhas anteriores.
+- `ativo` foi garantido como `TRUE` nas duas contas.
 
-- `lucas@example.com`
-- `lucas2@example.com`
+Validação já executada pela API:
 
-O bootstrap automático **não vai criar** `admin@focus.com`, porque `app/services/auth_service.py:144-146` só cria o administrador quando a tabela `usuarios` está completamente vazia. Como já existem usuários, nada é alterado no startup.
-
-Escolha uma das contas para promover. Exemplo com `lucas@example.com`:
-
-```bash
-sudo -u postgres psql -d sistema_focus_db -c "UPDATE usuarios SET perfil = 'ADMIN', token_version = token_version + 1 WHERE email = 'lucas@example.com';"
+```text
+lucas@example.com: perfil=ADMIN, ativo=True, token_version=2
+lucas2@example.com: perfil=MEMBRO, ativo=True, token_version=2
+login lucas@example.com: HTTP 200; /me: HTTP 200, perfil=ADMIN
+login lucas2@example.com: HTTP 200; /me: HTTP 200, perfil=MEMBRO
 ```
 
-Se preferir a outra:
-
-```bash
-sudo -u postgres psql -d sistema_focus_db -c "UPDATE usuarios SET perfil = 'ADMIN', token_version = token_version + 1 WHERE email = 'lucas2@example.com';"
-```
-
-`token_version = token_version + 1` revoga JWTs antigos daquela conta, evitando que uma sessão com perfil `MEMBRO` continue ativa como `ADMIN`.
-
-Confirmar:
-
-```bash
-sudo -u postgres psql -d sistema_focus_db -c "SELECT email, perfil FROM usuarios ORDER BY id;"
-```
-
-Se você esqueceu a senha da conta escolhida, redefina-a antes de seguir; não tente usar `admin@focus.com` / `Admin123`, pois esse usuário não existe no banco atual.
+Não tente usar `admin@focus.com` / `Admin123`: esse usuário não existe no banco. O bootstrap não o cria porque `app/services/auth_service.py:144-146` só cria o administrador quando a tabela `usuarios` está vazia.
 
 ## 2.2 Subir a aplicação e validar no navegador
 
@@ -284,7 +273,15 @@ alembic upgrade head
 - `stamp` marcou a estrutura antiga como equivalente à migration inicial.
 - `upgrade head` adicionou `token_version` e invalidou JWTs antigos.
 
-Resultado: 16 tabelas, `token_version: True`, `alembic: ['c7a9f2e4b1d3']`, `/health` com `"banco": "ok"`.
+Ao redefinir as senhas, apareceu um segundo desvio do banco legado:
+
+```text
+psycopg2.errors.StringDataRightTruncation: value too long for type character varying(50)
+```
+
+`usuarios.senha_hash` estava `VARCHAR(50)` no banco antigo, mas o modelo e a migration inicial usam `VARCHAR(255)`; um hash bcrypt tem 60 caracteres. Criada a revisão `e5b7c9d1f2a4_amplia_senha_hash.py` e aplicada com `alembic upgrade head`.
+
+Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `alembic: ['e5b7c9d1f2a4']`, `/health` com `"banco": "ok"`.
 
 ---
 
@@ -298,22 +295,23 @@ Resultado: 16 tabelas, `token_version: True`, `alembic: ['c7a9f2e4b1d3']`, `/hea
 - [x] `SELECT 1` OK.
 - [x] 16 tabelas presentes.
 - [x] `usuarios.token_version` existe.
-- [x] `alembic_version = ['c7a9f2e4b1d3']`.
+- [x] `usuarios.senha_hash` é `VARCHAR(255)`.
+- [x] `alembic_version = ['e5b7c9d1f2a4']`.
 - [x] `/health` responde 200 com `"banco": "ok"`.
+- [x] Administrador definido: `lucas@example.com`.
+- [x] Senhas dos dois usuários redefinidas, com login validado via API (`HTTP 200`).
 - [x] 40 testes backend passando.
 - [x] Build e lint do frontend passando.
 
 ## Pendente
 
-- [ ] Escolher qual dos 2 usuários vira `ADMIN`.
 - [ ] Subir `uvicorn` e `npm run dev`.
-- [ ] Fazer login no navegador com a conta promovida.
+- [ ] Fazer login no navegador com `lucas@example.com`.
 - [ ] Validar sino de notificações e biblioteca.
-- [ ] Trocar a senha da conta admin.
 - [ ] Ajustar `.env` de produção, se for publicar.
 
 ---
 
 # 6. Observação
 
-Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19 e os ajustes de contadores estão resolvidos. O único bloqueio funcional restante é **não haver administrador** no banco real; a decisão de qual conta promover é sua porque depende de qual e-mail você quer usar. Depois disso, basta validar a interface.
+Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as duas migrações de recuperação do banco legado estão resolvidos. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas subir a interface e conferir o uso real.
