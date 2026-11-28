@@ -41,7 +41,7 @@ Confirmado:
 - PostgreSQL local responde `SELECT 1 = 1`.
 - Banco tem **16 tabelas**.
 - `usuarios.token_version` existe.
-- `alembic_version` contém apenas a revisão atual: `['e5b7c9d1f2a4']`. Isso é correto: a tabela guarda o head, não o histórico completo.
+- `alembic_version` contém apenas a revisão atual: `['d8f4a1c6b2e9']`. Isso é correto: a tabela guarda o head, não o histórico completo.
 - `usuarios.senha_hash` foi ampliado para `VARCHAR(255)`, comportando hashes bcrypt de 60 caracteres.
 - `app/main.py:127-150` responde `/health` com `"banco": "ok"`.
 
@@ -70,7 +70,7 @@ with engine.connect() as conn:
 PY
 ```
 
-Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['e5b7c9d1f2a4']`.
+Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['d8f4a1c6b2e9']`.
 
 ---
 
@@ -281,7 +281,25 @@ psycopg2.errors.StringDataRightTruncation: value too long for type character var
 
 `usuarios.senha_hash` estava `VARCHAR(50)` no banco antigo, mas o modelo e a migration inicial usam `VARCHAR(255)`; um hash bcrypt tem 60 caracteres. Criada a revisão `e5b7c9d1f2a4_amplia_senha_hash.py` e aplicada com `alembic upgrade head`.
 
-Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `alembic: ['e5b7c9d1f2a4']`, `/health` com `"banco": "ok"`.
+Ao navegar pela interface, apareceu um terceiro desvio:
+
+```text
+psycopg2.errors.UndefinedColumn: column setores.status does not exist
+```
+
+A comparação entre `Base.metadata` e o banco mostrou colunas faltantes em quatro tabelas legadas:
+
+- `setores.status`
+- `arquivos.categoria_id`
+- `arquivos.pasta_id`
+- `links.categoria`
+- `mensalidades_clientes.data_pagamento`
+
+Criada a revisão `d8f4a1c6b2e9_adiciona_colunas_legado.py`, aplicada com `alembic upgrade head`. Linhas antigas de `setores` receberam `status = 'ATIVO'`; o `server_default` foi removido depois do preenchimento para manter o modelo.
+
+Validação final: nenhuma coluna faltante; `GET /api/dashboard/resumo` e `GET /api/setores/?limit=6&status=ATIVO` respondem `200`.
+
+Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `alembic: ['d8f4a1c6b2e9']`, `/health` com `"banco": "ok"`.
 
 ---
 
@@ -296,8 +314,10 @@ Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `
 - [x] 16 tabelas presentes.
 - [x] `usuarios.token_version` existe.
 - [x] `usuarios.senha_hash` é `VARCHAR(255)`.
-- [x] `alembic_version = ['e5b7c9d1f2a4']`.
+- [x] Todas as colunas dos modelos existem no banco.
+- [x] `alembic_version = ['d8f4a1c6b2e9']`.
 - [x] `/health` responde 200 com `"banco": "ok"`.
+- [x] `/api/dashboard/resumo` e `/api/setores/?limit=6&status=ATIVO` respondem 200.
 - [x] Administrador definido: `lucas@example.com`.
 - [x] Senhas dos dois usuários redefinidas, com login validado via API (`HTTP 200`).
 - [x] 40 testes backend passando.
@@ -314,4 +334,4 @@ Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `
 
 # 6. Observação
 
-Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as duas migrações de recuperação do banco legado estão resolvidos. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas subir a interface e conferir o uso real.
+Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as três migrações de recuperação do banco legado estão resolvidos. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas subir a interface e conferir o uso real.
