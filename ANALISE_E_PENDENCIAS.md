@@ -35,12 +35,21 @@ Execute na raiz do projeto:
 ```bash
 cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus"
 
+# Se você já tiver um .env com dados próprios, faça backup antes: cp sobrescreve.
 cp .env.example .env
 
 SENHA_DB=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
 CHAVE_JWT=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
 
-sudo -u postgres psql -v senha="$SENHA_DB" -c "ALTER USER postgres WITH PASSWORD :'senha';"
+# Para o caso de você ter aberto um terminal novo entre uma etapa e outra.
+: "${SENHA_DB:?Rode a linha 40 antes deste bloco}"
+: "${CHAVE_JWT:?Rode a linha 41 antes deste bloco}"
+
+# Correção: o `-c` do psql NÃO interpola variáveis `:'senha'`; o servidor recebe
+# o dois-pontos literal e responde "syntax error at or near :".
+# A senha gerada por token_urlsafe só tem letras, números, "-" e "_", então pode
+# entrar direto nas aspas simples da SQL sem risco de quebrar a consulta.
+sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '${SENHA_DB}';"
 
 python - "$SENHA_DB" "$CHAVE_JWT" <<'PY'
 from pathlib import Path
@@ -74,9 +83,9 @@ unset SENHA_DB CHAVE_JWT
 Explicação:
 
 1. `cp .env.example .env` cria o arquivo realmente lido pela aplicação.
-2. `SENHA_DB` e `CHAVE_JWT` são geradas no terminal e não aparecem na tela.
-3. `ALTER USER` redefine a senha do role `postgres` no PostgreSQL local. Digite sua senha do sistema quando o `sudo` pedir.
-4. O bloco Python atualiza apenas `DATABASE_URL` e `SECRET_KEY` no `.env`.
+2. `SENHA_DB` e `CHAVE_JWT` são geradas no terminal e não aparecem na tela. As duas linhas `: "${VAR:?...}"` só conferem se elas ainda existem; se você abriu outro terminal, pare com erro dizendo para rodar as linhas 40 e 41 de novo.
+3. `ALTER USER` redefine a senha do role `postgres` no PostgreSQL local. Digite sua senha do sistema quando o `sudo` pedir. A forma com `psql -v senha=... -c "... :'senha'"` estava errada: `-c` envia a string direto ao servidor e não processa variáveis do `psql`, por isso apareceu `syntax error at or near ":"`. A versão corrigida usa `${SENHA_DB}` do próprio shell dentro da SQL.
+4. O bloco Python atualiza `DATABASE_URL`, `SECRET_KEY` e as credenciais iniciais de admin no `.env`.
 5. `unset` remove as variáveis da sessão.
 
 Se o banco `sistema_focus_db` não existir:
