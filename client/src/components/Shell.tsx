@@ -124,26 +124,31 @@ const tiposNotificacao: TipoNotificacao[] = [
   'FINANCEIRO',
 ]
 
-/** Converte o tipo retornado pela busca global para a seção correspondente. */
-function secaoDoResultado(tipo: string): Section | null {
-  switch (tipo) {
-    case 'arquivo':
-    case 'link':
-      return 'files'
-    case 'backlog':
-      return 'backlogs'
-    case 'reuniao':
-    case 'tarefa':
-    case 'mensalidade':
-      return 'calendar'
-    case 'notebook':
-      return 'notebooks'
-    case 'usuario':
-      return 'team'
-    default:
-      return null
+  /** Converte o tipo retornado pela busca global para a seção correspondente. */
+  function secaoDoResultado(tipo: string): Section {
+    switch (tipo) {
+      case 'arquivo':
+      case 'link':
+      case 'categoria':
+      case 'pasta':
+        return 'files'
+      case 'backlog':
+        return 'backlogs'
+      case 'reuniao':
+      case 'tarefa':
+      case 'mensalidade':
+        return 'calendar'
+      case 'notebook':
+        return 'notebooks'
+      case 'usuario':
+      case 'setor':
+        return 'team'
+      case 'notificacao':
+        return 'home'
+      default:
+        return 'home'
+    }
   }
-}
 
 /** Converte o link de uma notificação em uma seção interna. */
 function secaoDoLink(link: string | null): Section | null {
@@ -173,6 +178,7 @@ export default function Shell({
   onLogout,
 }: ShellProps) {
   const [section, setSection] = useState<Section>('home')
+  const [dashboardVersao, setDashboardVersao] = useState(0)
 
   // Busca global
   const [termo, setTermo] = useState('')
@@ -180,6 +186,7 @@ export default function Shell({
   const [buscando, setBuscando] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [erroBusca, setErroBusca] = useState<string | null>(null)
+  const buscaInputRef = useRef<HTMLInputElement>(null)
 
   // Notificações
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
@@ -287,7 +294,8 @@ export default function Shell({
       setSenhaAtual('')
       setNovaSenha('')
       setConfirmarSenha('')
-      setSucessoSenha('Senha alterada com sucesso.')
+      setSucessoSenha('Senha alterada com sucesso. Faça login novamente.')
+      window.setTimeout(() => onLogout(), 1200)
     } catch (falha) {
       setErroSenha(
         falha instanceof Error ? falha.message : 'Não foi possível alterar a senha.',
@@ -310,6 +318,12 @@ export default function Shell({
     }
 
     function aoPressionar(evento: KeyboardEvent) {
+      if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
+        evento.preventDefault()
+        buscaInputRef.current?.focus()
+        if (termo.trim()) setBuscaAberta(true)
+        return
+      }
       if (evento.key === 'Escape') {
         setBuscaAberta(false)
         setNotificacoesAbertas(false)
@@ -322,7 +336,7 @@ export default function Shell({
       document.removeEventListener('mousedown', aoClicar)
       document.removeEventListener('keydown', aoPressionar)
     }
-  }, [])
+  }, [termo])
 
   // Carrega as notificações do usuário ao montar o shell.
   useEffect(() => {
@@ -331,7 +345,7 @@ export default function Shell({
     async function carregar() {
       setCarregandoNotificacoes(true)
       try {
-        const pagina = await api.notificacoes.minhas({ limit: 10 })
+        const pagina = await api.notificacoes.minhas({ limit: 500 })
         if (ativo) setNotificacoes(pagina.items)
       } catch {
         // Falha silenciosa: o sino simplesmente fica sem itens.
@@ -349,7 +363,7 @@ export default function Shell({
   // Busca com debounce para não disparar uma requisição a cada tecla.
   useEffect(() => {
     const limpo = termo.trim()
-    if (!limpo) return
+    if (limpo.length < 2) return
 
     let cancelado = false
     const timer = window.setTimeout(async () => {
@@ -385,7 +399,8 @@ export default function Shell({
   /** Navega para a seção correspondente ao resultado da busca. */
   function abrirResultado(resultado: ResultadoBusca) {
     const destino = secaoDoResultado(resultado.tipo)
-    if (destino) setSection(destino)
+    setSection(destino)
+    if (destino === 'home') setDashboardVersao((valor) => valor + 1)
     setBuscaAberta(false)
     setTermo('')
     setResultados([])
@@ -466,9 +481,22 @@ export default function Shell({
     evento.preventDefault()
     const titulo = notifTitulo.trim()
     const mensagem = notifMensagem.trim()
+    const link = notifLink.trim()
 
-    if (!notifUsuarioId || !titulo || !mensagem) {
-      setErroNotificacao('Informe destinatário, título e mensagem.')
+    if (!notifUsuarioId || titulo.length < 2 || mensagem.length < 2) {
+      setErroNotificacao('Informe destinatário e use título/mensagem com pelo menos 2 caracteres.')
+      return
+    }
+    if (titulo.length > 150) {
+      setErroNotificacao('O título deve ter no máximo 150 caracteres.')
+      return
+    }
+    if (mensagem.length > 500) {
+      setErroNotificacao('A mensagem deve ter no máximo 500 caracteres.')
+      return
+    }
+    if (link.length > 255) {
+      setErroNotificacao('O link deve ter no máximo 255 caracteres.')
       return
     }
 
@@ -481,10 +509,10 @@ export default function Shell({
         titulo,
         mensagem,
         tipo: notifTipo,
-        link: notifLink.trim() || null,
+        link: link || null,
       })
 
-      const pagina = await api.notificacoes.minhas({ limit: 10 })
+      const pagina = await api.notificacoes.minhas({ limit: 500 })
       setNotificacoes(pagina.items)
       setModalNotificacao(false)
       setNotificacoesAbertas(true)
@@ -564,20 +592,24 @@ export default function Shell({
               <form className="search-bar" onSubmit={submeterBusca}>
                 <IconSearch size={17} />
                 <input
+                  ref={buscaInputRef}
                   type="search"
                   placeholder={meta[section].placeholder}
                   value={termo}
+                  maxLength={100}
                   onChange={(evento) => {
-                const valor = evento.target.value
-                setTermo(valor)
-                if (!valor.trim()) {
-                  setResultados([])
-                  setBuscaAberta(false)
-                  setErroBusca(null)
-                }
-              }}
+                    const valor = evento.target.value
+                    setTermo(valor)
+                    const limpo = valor.trim()
+                    if (limpo.length < 2) {
+                      setResultados([])
+                      setBuscaAberta(false)
+                      setErroBusca(null)
+                      setBuscando(false)
+                    }
+                  }}
                   onFocus={() => {
-                    if (termo.trim()) setBuscaAberta(true)
+                    if (termo.trim().length >= 2) setBuscaAberta(true)
                   }}
                   aria-label="Busca global"
                 />
@@ -690,7 +722,11 @@ export default function Shell({
                       className="link"
                       onClick={() => {
                         setNotificacoesAbertas(false)
-                        setSection('home')
+                        if (section === 'home') {
+                          setDashboardVersao((valor) => valor + 1)
+                        } else {
+                          setSection('home')
+                        }
                       }}
                     >
                       <IconRefresh size={14} /> Atualizar painel
@@ -720,7 +756,11 @@ export default function Shell({
 
         <main className="content">
           {section === 'home' && (
-            <Dashboard usuario={usuario} onNavigate={setSection} />
+            <Dashboard
+              key={dashboardVersao}
+              usuario={usuario}
+              onNavigate={setSection}
+            />
           )}
           {section === 'files' && <Librarium usuario={usuario} />}
           {section === 'calendar' && <CalendarView usuario={usuario} />}
@@ -864,7 +904,9 @@ export default function Shell({
               <span>Título</span>
               <input
                 value={notifTitulo}
-                maxLength={200}
+                minLength={2}
+                maxLength={150}
+                required
                 onChange={(evento) => setNotifTitulo(evento.target.value)}
                 placeholder="Ex.: Reunião confirmada"
               />
@@ -875,7 +917,9 @@ export default function Shell({
               <textarea
                 rows={3}
                 value={notifMensagem}
+                minLength={2}
                 maxLength={500}
+                required
                 onChange={(evento) => setNotifMensagem(evento.target.value)}
                 placeholder="Texto exibido no sino de notificações"
               />
@@ -902,6 +946,7 @@ export default function Shell({
                 <span>Link interno (opcional)</span>
                 <input
                   value={notifLink}
+                  maxLength={255}
                   onChange={(evento) => setNotifLink(evento.target.value)}
                   placeholder="Ex.: /agenda"
                 />

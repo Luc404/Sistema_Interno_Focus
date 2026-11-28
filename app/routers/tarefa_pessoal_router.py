@@ -14,10 +14,12 @@ Endpoints expostos (prefixo ``/api/tarefas-pessoais``):
 - ``DELETE /{tarefa_id}``            -> exclusão.
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user, require_perfis
+from app.core.deps import ensure_owner_or_admin, get_current_user
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -53,17 +55,12 @@ def listar_minhas_tarefas(
     limit: int = Query(100, ge=1, le=500),
     busca: str | None = None,
     status_tarefa: str | None = Query(None, alias="status"),
+    data_limite_inicio: datetime | None = Query(None),
+    data_limite_fim: datetime | None = Query(None),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    """Lista as tarefas pessoais do usuário autenticado.
-
-    ``skip``/``limit`` controlam a paginação (máximo de 500 por página).
-    O filtro de status é exposto como query ``status`` via ``alias``.
-
-    Autenticação: obrigatória; o resultado é restrito ao próprio usuário.
-    Retorno: ``Page[TarefaPessoalResponse]``.
-    """
+    """Lista as tarefas pessoais do usuário autenticado."""
     return tarefa_pessoal_service.listar_tarefas_por_usuario(
         db=db,
         usuario_id=usuario.id,
@@ -71,6 +68,8 @@ def listar_minhas_tarefas(
         limit=limit,
         busca=busca,
         status_tarefa=status_tarefa,
+        data_limite_inicio=data_limite_inicio,
+        data_limite_fim=data_limite_fim,
     )
 
 
@@ -81,16 +80,12 @@ def listar_tarefas_usuario(
     limit: int = Query(100, ge=1, le=500),
     busca: str | None = None,
     status_tarefa: str | None = Query(None, alias="status"),
+    data_limite_inicio: datetime | None = Query(None),
+    data_limite_fim: datetime | None = Query(None),
     db: Session = Depends(get_db),
     atual: Usuario = Depends(get_current_user),
 ):
-    """Lista as tarefas pessoais de um usuário específico.
-
-    ``skip``/``limit`` controlam a paginação (máximo de 500 por página).
-    Autenticação/permissão: somente o próprio usuário ou ADMIN.
-    Retorno: ``Page[TarefaPessoalResponse]``.
-    """
-    # Impede que um usuário consulte as tarefas de outro sem ser ADMIN.
+    """Lista as tarefas pessoais de um usuário específico."""
     ensure_owner_or_admin(atual, usuario_id)
     return tarefa_pessoal_service.listar_tarefas_por_usuario(
         db=db,
@@ -99,6 +94,8 @@ def listar_tarefas_usuario(
         limit=limit,
         busca=busca,
         status_tarefa=status_tarefa,
+        data_limite_inicio=data_limite_inicio,
+        data_limite_fim=data_limite_fim,
     )
 
 

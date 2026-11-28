@@ -390,6 +390,9 @@ export default function Notebooks({ usuario }: NotebooksProps) {
                   type="text"
                   list="grupos-notebook"
                   value={grupo}
+                  minLength={2}
+                  maxLength={120}
+                  required
                   onChange={(evento) => setGrupo(evento.target.value)}
                   placeholder="PERSONAL NOTES"
                 />
@@ -405,6 +408,7 @@ export default function Notebooks({ usuario }: NotebooksProps) {
                 <input
                   type="text"
                   value={tags}
+                  maxLength={255}
                   onChange={(evento) => setTags(evento.target.value)}
                   placeholder="Backend, FastAPI"
                 />
@@ -416,6 +420,9 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <input
                 type="text"
                 value={titulo}
+                minLength={2}
+                maxLength={200}
+                required
                 onChange={(evento) => setTitulo(evento.target.value)}
                 placeholder="Ex.: Guia de deploy"
               />
@@ -426,6 +433,7 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <input
                 type="text"
                 value={subtitulo}
+                maxLength={255}
                 onChange={(evento) => setSubtitulo(evento.target.value)}
                 placeholder="Opcional"
               />
@@ -436,6 +444,8 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <textarea
                 rows={10}
                 value={conteudo}
+                minLength={1}
+                required
                 onChange={(evento) => setConteudo(evento.target.value)}
                 placeholder="Escreva o conteúdo do notebook..."
               />

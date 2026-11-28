@@ -5,14 +5,19 @@ da validação que garante que o horário de fim seja posterior ao de
 início e do vínculo com os participantes.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.partial import PartialUpdate
-# Schema resumido de usuário usado para representar os participantes.
 from app.schemas.usuario_schema import UsuarioResumo
+
+
+def _normalizar_datetime(valor: datetime) -> datetime:
+    if valor.tzinfo is None:
+        return valor.replace(tzinfo=timezone.utc)
+    return valor.astimezone(timezone.utc)
 
 
 class ReuniaoCreate(BaseModel):
@@ -33,11 +38,8 @@ class ReuniaoCreate(BaseModel):
 
     @model_validator(mode="after")
     def validar_periodo(self):
-        """Valida se ``data_hora_fim`` é posterior a ``data_hora_inicio``.
-
-        Roda após a validação dos campos e rejeita períodos inválidos
-        (fim igual ou anterior ao início).
-        """
+        self.data_hora_inicio = _normalizar_datetime(self.data_hora_inicio)
+        self.data_hora_fim = _normalizar_datetime(self.data_hora_fim)
         if self.data_hora_fim <= self.data_hora_inicio:
             raise ValueError("A data/hora de fim deve ser posterior à de início")
         return self

@@ -121,15 +121,13 @@ class ChatMensagemResponse(BaseModel):
     chatbot_id: int
     # Usuário autor da mensagem.
     usuario_id: int
+    usuario_nome: Optional[str] = None
     # Papel da mensagem: usuário ou assistente.
     papel: PapelMensagem
     conteudo: str
     # Data/hora de criação da mensagem.
     criado_em: datetime
 
-    # MIGRAÇÃO PYDANTIC V2: ``class Config`` substituído por ``model_config``.
-    # Mantém a leitura de atributos dos objetos ``Chatbot``/``ChatMensagem``
-    # nas respostas, sem avisos de depreciação do Pydantic 2.x.
     model_config = ConfigDict(from_attributes=True)
 
 

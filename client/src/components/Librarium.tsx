@@ -157,6 +157,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
 
   // Dados da biblioteca
   const [arquivos, setArquivos] = useState<Arquivo[]>([])
+  const [arquivosResumo, setArquivosResumo] = useState<Arquivo[]>([])
   const [totalArquivos, setTotalArquivos] = useState(0)
   const [links, setLinks] = useState<Link[]>([])
   const [categorias, setCategorias] = useState<Categoria[]>([])
@@ -219,7 +220,8 @@ export default function Librarium({ usuario }: LibrariumProps) {
   const [editandoPasta, setEditandoPasta] = useState<Pasta | null>(null)
 
   const ehAdmin = usuario.perfil === 'ADMIN'
-  const mostrarContagens = !busca && filtroCategoria === null && filtroPasta === null
+  const mostrarContagens = true
+  const baseContagem = arquivosResumo.length > 0 ? arquivosResumo : arquivos
 
   // Carrega categorias e pastas uma única vez.
   useEffect(() => {
@@ -290,6 +292,36 @@ export default function Librarium({ usuario }: LibrariumProps) {
     }
   }, [aba, busca, filtroCategoria, filtroPasta, versao])
 
+  useEffect(() => {
+    let ativo = true
+
+    async function carregarResumoArquivos() {
+      try {
+        const todos: Arquivo[] = []
+        let skip = 0
+        const limit = 500
+        let total = 0
+
+        do {
+          const pagina = await api.arquivos.list({ skip, limit })
+          todos.push(...pagina.items)
+          total = pagina.total
+          skip += pagina.items.length
+          if (pagina.items.length === 0) break
+        } while (skip < total && skip < 5000)
+
+        if (ativo) setArquivosResumo(todos)
+      } catch {
+        if (ativo) setArquivosResumo([])
+      }
+    }
+
+    void carregarResumoArquivos()
+    return () => {
+      ativo = false
+    }
+  }, [versao])
+
   // Categorias de links são textos livres; derivamos a lista dos próprios links.
   const categoriasLink = Array.from(
     links.reduce((mapa, link) => {
@@ -303,7 +335,8 @@ export default function Librarium({ usuario }: LibrariumProps) {
     ? links.filter((link) => link.categoria === filtroCategoriaLink)
     : links
 
-  const tamanhoTotal = arquivos.reduce((total, arquivo) => total + arquivo.tamanho_bytes, 0)
+  const tamanhoTotal = baseContagem.reduce((total, arquivo) => total + arquivo.tamanho_bytes, 0)
+  const totalArquivosContagem = arquivosResumo.length > 0 ? arquivosResumo.length : totalArquivos
 
   /** Alterna a aba e limpa filtros para evitar combinações inválidas. */
   function mudarAba(novaAba: 'arquivos' | 'links') {
@@ -707,10 +740,10 @@ export default function Librarium({ usuario }: LibrariumProps) {
                     <span>
                       <IconFile size={17} /> Todos os arquivos
                     </span>
-                    {mostrarContagens && <b>{totalArquivos}</b>}
+                    {mostrarContagens && <b>{totalArquivosContagem}</b>}
                   </li>
                   {categorias.map((categoria) => {
-                    const total = arquivos.filter(
+                    const total = baseContagem.filter(
                       (arquivo) => arquivo.categoria_id === categoria.id,
                     ).length
                     return (
@@ -782,7 +815,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                     </span>
                   </li>
                   {pastas.map((pasta) => {
-                    const total = arquivos.filter(
+                    const total = baseContagem.filter(
                       (arquivo) => arquivo.pasta_id === pasta.id,
                     ).length
                     return (
@@ -840,7 +873,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                   <i style={{ width: `${Math.min(100, (tamanhoTotal / (1024 ** 3)) * 100)}%` }} />
                 </div>
                 <div className="storage-caption">
-                  <span>{totalArquivos} arquivo(s)</span>
+                  <span>{totalArquivosContagem} arquivo(s)</span>
                   <span>{categorias.length} categoria(s)</span>
                 </div>
               </div>

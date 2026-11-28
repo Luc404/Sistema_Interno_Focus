@@ -162,22 +162,14 @@ def atualizar_usuario(db: Session, db_usuario: Usuario, dados: dict) -> Usuario:
     return db_usuario
 
 
-def desativar_usuario(db: Session, db_usuario: Usuario) -> Usuario:
-    """Desativa logicamente um usuário (soft delete).
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        db_usuario: Usuário a ser desativado.
-
-    Returns:
-        O usuário atualizado e recarregado do banco.
-
-    Raises:
-        Erros de banco são propagados.
-    """
-    # Mantém o registro no banco, apenas marcando como inativo.
+def desativar_usuario(db: Session, db_usuario: Usuario, usuario_atual_id: int | None = None) -> Usuario:
+    """Desativa logicamente um usuário (soft delete)."""
+    if usuario_atual_id is not None and db_usuario.id == usuario_atual_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Você não pode desativar o próprio usuário",
+        )
     db_usuario.ativo = False
-    # Incrementa a versão para revogar imediatamente tokens já emitidos.
     db_usuario.token_version += 1
     db.commit()
     db.refresh(db_usuario)

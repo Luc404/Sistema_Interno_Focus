@@ -360,6 +360,7 @@ export interface ChatMensagem {
   id: number
   chatbot_id: number
   usuario_id: number
+  usuario_nome: string | null
   papel: PapelMensagem
   conteudo: string
   criado_em: string

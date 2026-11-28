@@ -150,7 +150,7 @@ def atualizar_usuario(
 def desativar_usuario(
     usuario_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    atual: Usuario = Depends(require_perfis("ADMIN")),
 ):
     """Desativa um usuário (mantém o registro, marca como inativo).
 
@@ -161,7 +161,7 @@ def desativar_usuario(
     db_usuario = usuario_service.obter_usuario_por_id(db=db, usuario_id=usuario_id)
     if not db_usuario:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
-    return usuario_service.desativar_usuario(db, db_usuario)
+    return usuario_service.desativar_usuario(db, db_usuario, usuario_atual_id=atual.id)
 
 
 @router.post("/{usuario_id}/ativar", response_model=UsuarioResponse)
@@ -196,14 +196,8 @@ def deletar_usuario(
     Autenticação/permissão: exige perfil ADMIN.
     Retorno: ``Mensagem`` de confirmação; HTTP 404 se o usuário não existir.
     """
-    # Proteção contra auto-desativação acidental do administrador logado.
-    if atual.id == usuario_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Você não pode desativar o próprio usuário",
-        )
     db_usuario = usuario_service.obter_usuario_por_id(db=db, usuario_id=usuario_id)
     if not db_usuario:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
-    usuario_service.desativar_usuario(db, db_usuario)
+    usuario_service.desativar_usuario(db, db_usuario, usuario_atual_id=atual.id)
     return Mensagem(mensagem="Usuário desativado com sucesso")

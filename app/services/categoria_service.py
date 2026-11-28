@@ -205,30 +205,30 @@ def criar_pasta(db: Session, dados: PastaCreate) -> Pasta:
 
 
 def atualizar_pasta(db: Session, pasta: Pasta, dados: dict) -> Pasta:
-    """Atualiza parcialmente uma pasta, validando a pasta pai.
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        pasta: Pasta já carregada que será modificada.
-        dados: Campos a alterar.
-
-    Returns:
-        A pasta atualizada e recarregada do banco.
-
-    Raises:
-        HTTPException: 400 quando a pasta tenta ser pai de si mesma e 404
-            quando a pasta pai informada não existe.
-    """
-    # Só valida a hierarquia se uma nova pasta pai foi informada.
-    if dados.get("pasta_pai_id") is not None:
-        # Impede auto-referência direta.
-        if dados["pasta_pai_id"] == pasta.id:
+    """Atualiza parcialmente uma pasta, validando a pasta pai."""
+    if "pasta_pai_id" in dados and dados["pasta_pai_id"] is not None:
+        novo_pai_id = dados["pasta_pai_id"]
+        if novo_pai_id == pasta.id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uma pasta não pode ser pai dela mesma",
             )
-        if not obter_pasta(db, dados["pasta_pai_id"]):
+        pai = obter_pasta(db, novo_pai_id)
+        if not pai:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta pai não encontrada")
+        atual_id: int | None = novo_pai_id
+        visitados: set[int] = set()
+        while atual_id is not None:
+            if atual_id == pasta.id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Ciclo de pastas não permitido",
+                )
+            if atual_id in visitados:
+                break
+            visitados.add(atual_id)
+            atual = obter_pasta(db, atual_id)
+            atual_id = atual.pasta_pai_id if atual else None
     for campo, valor in dados.items():
         setattr(pasta, campo, valor)
     db.commit()

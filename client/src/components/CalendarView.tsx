@@ -278,7 +278,11 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
               data_fim: fim.toISOString(),
               limit: 200,
             }),
-            api.tarefas.minhas({ limit: 200 }),
+            api.tarefas.minhas({
+              data_limite_inicio: inicio.toISOString(),
+              data_limite_fim: fim.toISOString(),
+              limit: 200,
+            }),
             api.mensalidades.list({
               vencimento_inicio: inicio.toISOString(),
               vencimento_fim: fim.toISOString(),
@@ -308,14 +312,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
     }
   }, [mesReferencia, versao])
 
-  const tarefasDoMes = tarefas.filter((tarefa) => {
-    if (!tarefa.data_limite) return false
-    const data = new Date(tarefa.data_limite)
-    return (
-      data.getFullYear() === mesReferencia.getFullYear() &&
-      data.getMonth() === mesReferencia.getMonth()
-    )
-  })
+  const tarefasDoMes = tarefas.filter((tarefa) => Boolean(tarefa.data_limite))
 
   // Agrupa todos os eventos por dia para desenhar os indicadores no calendário.
   const eventosPorDia = new Map<
@@ -417,8 +414,8 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.reunioes.create({
           titulo,
           descricao: novaDescricao.trim() || null,
-          data_hora_inicio: novoInicio,
-          data_hora_fim: novoFim,
+          data_hora_inicio: new Date(novoInicio).toISOString(),
+          data_hora_fim: new Date(novoFim).toISOString(),
           link_reuniao: novoLink.trim() || null,
         })
       } else if (tipoNovo === 'tarefa') {
@@ -431,7 +428,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.tarefas.create({
           titulo,
           descricao: novaDescricao.trim() || null,
-          data_limite: novaDataLimite ? `${novaDataLimite}T23:59:00` : null,
+          data_limite: novaDataLimite
+            ? new Date(`${novaDataLimite}T23:59:00`).toISOString()
+            : null,
         })
       } else {
         const cliente = novoCliente.trim()
@@ -445,7 +444,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.mensalidades.create({
           nome_cliente: cliente,
           valor,
-          data_vencimento: `${novaDataLimite}T12:00:00`,
+          data_vencimento: new Date(`${novaDataLimite}T12:00:00`).toISOString(),
           observacao: novaObservacao.trim() || null,
         })
       }
@@ -459,11 +458,14 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
     }
   }
 
-  /** Alterna a conclusão de uma tarefa pessoal. */
-  async function alternarTarefa(tarefa: TarefaPessoal) {
-    const novoStatus: StatusTarefa =
-      tarefa.status === 'CONCLUIDA' ? 'PENDENTE' : 'CONCLUIDA'
+  function proximoStatusTarefa(status: StatusTarefa): StatusTarefa {
+    if (status === 'PENDENTE') return 'EM_ANDAMENTO'
+    if (status === 'EM_ANDAMENTO') return 'CONCLUIDA'
+    return 'PENDENTE'
+  }
 
+  async function alterarStatusTarefa(tarefa: TarefaPessoal, novoStatus: StatusTarefa) {
+    if (tarefa.status === novoStatus) return
     try {
       await api.tarefas.status(tarefa.id, novoStatus)
       setVersao((valor) => valor + 1)
@@ -556,8 +558,8 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.reunioes.update(edicao.item.id, {
           titulo,
           descricao: editDescricao.trim() || null,
-          data_hora_inicio: editInicio,
-          data_hora_fim: editFim,
+          data_hora_inicio: new Date(editInicio).toISOString(),
+          data_hora_fim: new Date(editFim).toISOString(),
           link_reuniao: editLink.trim() || null,
           participantes_ids: edicao.item.participantes.map((p) => p.id),
         })
@@ -571,7 +573,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.tarefas.update(edicao.item.id, {
           titulo,
           descricao: editDescricao.trim() || null,
-          data_limite: editDataLimite ? `${editDataLimite}T23:59:00` : null,
+          data_limite: editDataLimite
+            ? new Date(`${editDataLimite}T23:59:00`).toISOString()
+            : null,
         })
       } else {
         const cliente = editCliente.trim()
@@ -584,7 +588,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
         await api.mensalidades.update(edicao.item.id, {
           nome_cliente: cliente,
           valor,
-          data_vencimento: `${editDataLimite}T12:00:00`,
+          data_vencimento: new Date(`${editDataLimite}T12:00:00`).toISOString(),
           observacao: editObservacao.trim() || null,
         })
       }
@@ -800,56 +804,57 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
               {!carregando && tarefasDoDia.length === 0 && (
                 <div className="empty-inline">Nenhuma tarefa para este dia.</div>
               )}
-              {tarefasDoDia.map((tarefa) => (
-                <div className="list-row" key={tarefa.id}>
-                  <button
-                    className={`checkbox${tarefa.status === 'CONCLUIDA' ? ' checked' : ''}`}
-                    onClick={() => alternarTarefa(tarefa)}
-                    aria-label={
-                      tarefa.status === 'CONCLUIDA'
-                        ? 'Reabrir tarefa'
-                        : 'Concluir tarefa'
-                    }
-                  >
-                    {tarefa.status === 'CONCLUIDA' && <IconCheck size={12} />}
-                  </button>
-                  <div className="list-row-body">
-                    <strong className={tarefa.status === 'CONCLUIDA' ? 'strike' : ''}>
-                      {tarefa.titulo}
-                    </strong>
-                    <span>
-                      <IconClock size={13} /> vence {formatarDia(new Date(`${diaSelecionado}T12:00:00`))}
-                    </span>
+              {tarefasDoDia.map((tarefa) => {
+                const proximo = proximoStatusTarefa(tarefa.status)
+                return (
+                  <div className="list-row" key={tarefa.id}>
+                    <button
+                      className={`checkbox${tarefa.status === 'CONCLUIDA' ? ' checked' : ''}`}
+                      onClick={() => alterarStatusTarefa(tarefa, proximo)}
+                      aria-label={`Alterar status para ${rotuloTarefa(proximo).toLowerCase()}`}
+                      title={`Alterar para ${rotuloTarefa(proximo).toLowerCase()}`}
+                    >
+                      {tarefa.status === 'CONCLUIDA' && <IconCheck size={12} />}
+                    </button>
+                    <div className="list-row-body">
+                      <strong className={tarefa.status === 'CONCLUIDA' ? 'strike' : ''}>
+                        {tarefa.titulo}
+                      </strong>
+                      <span>
+                        <IconClock size={13} /> vence {formatarDia(new Date(`${diaSelecionado}T12:00:00`))}
+                      </span>
+                    </div>
+                    <select
+                      className="chip"
+                      value={tarefa.status}
+                      onChange={(evento) =>
+                        alterarStatusTarefa(tarefa, evento.target.value as StatusTarefa)
+                      }
+                      aria-label={`Status da tarefa ${tarefa.titulo}`}
+                    >
+                      <option value="PENDENTE">PENDENTE</option>
+                      <option value="EM_ANDAMENTO">EM ANDAMENTO</option>
+                      <option value="CONCLUIDA">CONCLUÍDA</option>
+                    </select>
+                    <button
+                      className="icon-btn sm"
+                      title="Editar tarefa"
+                      aria-label={`Editar tarefa ${tarefa.titulo}`}
+                      onClick={() => abrirEdicao({ tipo: 'tarefa', item: tarefa })}
+                    >
+                      <IconEdit size={15} />
+                    </button>
+                    <button
+                      className="icon-btn sm danger"
+                      title="Excluir tarefa"
+                      aria-label={`Excluir tarefa ${tarefa.titulo}`}
+                      onClick={() => excluirTarefa(tarefa)}
+                    >
+                      <IconTrash size={15} />
+                    </button>
                   </div>
-                  <span
-                    className={`pill pill-${
-                      tarefa.status === 'CONCLUIDA'
-                        ? 'green'
-                        : tarefa.status === 'EM_ANDAMENTO'
-                          ? 'blue'
-                          : 'amber'
-                    }`}
-                  >
-                    {rotuloTarefa(tarefa.status)}
-                  </span>
-                  <button
-                    className="icon-btn sm"
-                    title="Editar tarefa"
-                    aria-label={`Editar tarefa ${tarefa.titulo}`}
-                    onClick={() => abrirEdicao({ tipo: 'tarefa', item: tarefa })}
-                  >
-                    <IconEdit size={15} />
-                  </button>
-                  <button
-                    className="icon-btn sm danger"
-                    title="Excluir tarefa"
-                    aria-label={`Excluir tarefa ${tarefa.titulo}`}
-                    onClick={() => excluirTarefa(tarefa)}
-                  >
-                    <IconTrash size={15} />
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </section>
 
@@ -946,6 +951,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <input
                     type="text"
                     value={novoCliente}
+                    minLength={2}
+                    maxLength={200}
+                    required
                     onChange={(evento) => setNovoCliente(evento.target.value)}
                     placeholder="Nome do cliente"
                   />
@@ -956,9 +964,10 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                     <span>Valor (R$)</span>
                     <input
                       type="number"
-                      min="0"
+                      min="0.01"
                       step="0.01"
                       value={novoValor}
+                      required
                       onChange={(evento) => setNovoValor(evento.target.value)}
                       placeholder="0,00"
                     />
@@ -969,6 +978,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                     <input
                       type="date"
                       value={novaDataLimite}
+                      required
                       onChange={(evento) => setNovaDataLimite(evento.target.value)}
                     />
                   </label>
@@ -979,6 +989,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <textarea
                     rows={2}
                     value={novaObservacao}
+                    maxLength={500}
                     onChange={(evento) => setNovaObservacao(evento.target.value)}
                     placeholder="Opcional"
                   />
@@ -991,6 +1002,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <input
                     type="text"
                     value={novoTitulo}
+                    minLength={2}
+                    maxLength={200}
+                    required
                     onChange={(evento) => setNovoTitulo(evento.target.value)}
                     placeholder={
                       tipoNovo === 'reuniao' ? 'Ex.: Planejamento semanal' : 'Ex.: Revisar relatório'
@@ -1003,6 +1017,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <textarea
                     rows={2}
                     value={novaDescricao}
+                    maxLength={tipoNovo === 'reuniao' ? 1000 : 2000}
                     onChange={(evento) => setNovaDescricao(evento.target.value)}
                     placeholder="Opcional"
                   />
@@ -1035,6 +1050,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                       <input
                         type="text"
                         value={novoLink}
+                        maxLength={500}
                         onChange={(evento) => setNovoLink(evento.target.value)}
                         placeholder="https://..."
                       />
@@ -1089,6 +1105,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <span>Cliente</span>
                   <input
                     value={editCliente}
+                    minLength={2}
+                    maxLength={200}
+                    required
                     onChange={(evento) => setEditCliente(evento.target.value)}
                   />
                 </label>
@@ -1097,9 +1116,10 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                     <span>Valor (R$)</span>
                     <input
                       type="number"
-                      min="0"
+                      min="0.01"
                       step="0.01"
                       value={editValor}
+                      required
                       onChange={(evento) => setEditValor(evento.target.value)}
                     />
                   </label>
@@ -1108,6 +1128,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                     <input
                       type="date"
                       value={editDataLimite}
+                      required
                       onChange={(evento) => setEditDataLimite(evento.target.value)}
                     />
                   </label>
@@ -1117,6 +1138,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <textarea
                     rows={2}
                     value={editObservacao}
+                    maxLength={500}
                     onChange={(evento) => setEditObservacao(evento.target.value)}
                   />
                 </label>
@@ -1127,6 +1149,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <span>Título</span>
                   <input
                     value={editTitulo}
+                    minLength={2}
+                    maxLength={200}
+                    required
                     onChange={(evento) => setEditTitulo(evento.target.value)}
                   />
                 </label>
@@ -1135,6 +1160,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                   <textarea
                     rows={2}
                     value={editDescricao}
+                    maxLength={edicao.tipo === 'reuniao' ? 1000 : 2000}
                     onChange={(evento) => setEditDescricao(evento.target.value)}
                   />
                 </label>
@@ -1146,6 +1172,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                         <input
                           type="datetime-local"
                           value={editInicio}
+                          required
                           onChange={(evento) => setEditInicio(evento.target.value)}
                         />
                       </label>
@@ -1154,6 +1181,7 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                         <input
                           type="datetime-local"
                           value={editFim}
+                          required
                           onChange={(evento) => setEditFim(evento.target.value)}
                         />
                       </label>
@@ -1161,7 +1189,9 @@ export default function CalendarView({ usuario }: CalendarViewProps) {
                     <label className="field">
                       <span>Link da reunião</span>
                       <input
+                        type="text"
                         value={editLink}
+                        maxLength={500}
                         onChange={(evento) => setEditLink(evento.target.value)}
                         placeholder="https://..."
                       />

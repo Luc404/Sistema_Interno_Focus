@@ -131,18 +131,13 @@ def listar_mensagens(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(get_current_user),
 ):
-    """Lista o histórico de mensagens de um chatbot, de forma paginada.
-
-    ``skip``/``limit`` controlam a paginação (máximo de 500 por página).
-    Autenticação: qualquer usuário autenticado.
-    Retorno: ``Page[ChatMensagemResponse]``; HTTP 404 se o bot não existir.
-    """
+    """Lista o histórico de mensagens de um chatbot, de forma paginada."""
     chatbot = chatbot_service.obter_chatbot(db, chatbot_id)
     if not chatbot:
         raise HTTPException(status_code=404, detail="Chatbot não encontrado")
-    return chatbot_service.listar_mensagens(db, chatbot_id, skip, limit)
+    return chatbot_service.listar_mensagens(db, chatbot_id, usuario, skip, limit)
 
 
 @router.post("/{chatbot_id}/mensagens", response_model=ChatResposta)
@@ -165,6 +160,6 @@ def enviar_mensagem(
     if not chatbot:
         raise HTTPException(status_code=404, detail="Chatbot não encontrado")
     mensagem_usuario, resposta = chatbot_service.enviar_mensagem(
-        db, chatbot, usuario.id, dados.conteudo
+        db, chatbot, usuario, dados.conteudo
     )
     return ChatResposta(mensagem_usuario=mensagem_usuario, resposta=resposta)

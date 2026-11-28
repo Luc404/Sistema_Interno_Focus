@@ -6,9 +6,10 @@ armazenamento, tamanho e vínculos com categoria, pasta e usuário.
 """
 
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.schemas.partial import PartialUpdate
 
@@ -35,28 +36,24 @@ class ArquivoCreate(BaseModel):
 
 
 class ArquivoResponse(BaseModel):
-    """Modelo de saída com os dados completos de um arquivo."""
+    """Modelo de saída com os dados de um arquivo."""
 
-    # Identificador gerado pelo banco.
     id: int
     titulo: str
     caminho_arquivo: str
     tipo_mime: str
-    # Campos opcionais podem vir nulos.
     categoria: Optional[str] = None
     categoria_id: Optional[int] = None
     pasta_id: Optional[int] = None
     tamanho_bytes: int
-    # Data/hora em que o upload foi realizado.
     data_upload: datetime
-    # Usuário que fez o upload (obrigatório na resposta).
     usuario_id: int
 
-    # MIGRAÇÃO PYDANTIC V2: ``class Config`` foi trocado por ``model_config``.
-    # ``from_attributes=True`` continua permitindo ler os atributos do ORM via
-    # ``getattr`` (por exemplo, em respostas montadas direto do SQLAlchemy),
-    # agora sem avisos de depreciação.
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("caminho_arquivo")
+    def _serializar_caminho(self, valor: str) -> str:
+        return Path(valor).name
 
 
 class ArquivoUpdate(PartialUpdate):

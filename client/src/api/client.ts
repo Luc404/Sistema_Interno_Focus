@@ -192,7 +192,7 @@ let renovacaoEmAndamento: Promise<boolean> | null = null
  *
  * @returns `true` se a renovação foi concluída, `false` caso contrário.
  */
-async function renovarToken(): Promise<boolean> {
+export async function renovarToken(): Promise<boolean> {
   // Se já existe uma renovação em andamento, aguarda o mesmo resultado.
   if (renovacaoEmAndamento) return renovacaoEmAndamento
 

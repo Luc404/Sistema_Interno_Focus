@@ -71,40 +71,14 @@ class PartialUpdate(BaseModel):
 
     @model_validator(mode="after")
     def ao_menos_um_campo(self):
-        """Garante que ao menos uma edição útil foi enviada.
-
-        Roda após a validação dos campos e usa ``model_fields_set`` (somente
-        os nomes que vieram no JSON) em vez de ``model_dump()`` (que traz
-        também os defaults). São considerados válidos:
-
-        - um campo enviado com valor diferente de ``None`` — inclusive um
-          campo limpável preenchido, que nada mais é que uma edição normal;
-        - um campo declarado em ``campos_limpaveis`` enviado como ``None`` —
-          seja literalmente ``null``, seja ``""`` após a conversão feita por
-          ``vazio_para_none``.
-
-        Campos opcionais que não estão em ``campos_limpaveis`` (por exemplo
-        ``status``) continuam sem poder ser limpos: enviá-los como ``None``
-        não conta como edição e o payload é rejeitado por aqui, antes de
-        chegar ao banco e violar um ``NOT NULL``.
-        """
+        """Garante que ao menos uma edição útil foi enviada."""
         campos_enviados = self.model_fields_set
+        if not campos_enviados:
+            raise ValueError("Envie ao menos um campo para editar")
 
-        # Primeiro caso: algum campo foi preenchido com um valor efetivo.
-        # Lemos o atributo validado para não confundir "não enviado" com
-        # "enviado com valor".
-        if any(getattr(self, campo) is not None for campo in campos_enviados):
-            return self
+        for campo in campos_enviados:
+            valor = getattr(self, campo)
+            if valor is None and campo not in self.campos_limpaveis:
+                raise ValueError("Envie ao menos um campo para editar")
 
-        # Segundo caso: ao menos um campo limpável foi enviado vazio. A
-        # interseção garante que o campo veio na requisição e que o valor
-        # final é None; campos não limpáveis não são aceitos aqui.
-        if any(
-            campo in self.campos_limpaveis and getattr(self, campo) is None
-            for campo in campos_enviados
-        ):
-            return self
-
-        # Nenhum campo útil foi enviado: rejeita o payload vazio (ou um
-        # payload que só tenta anular campos obrigatórios).
-        raise ValueError("Envie ao menos um campo para editar")
+        return self

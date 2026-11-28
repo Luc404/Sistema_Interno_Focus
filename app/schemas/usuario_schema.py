@@ -10,6 +10,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.schemas.auth_schema import validar_senha_forte
 from app.schemas.partial import PartialUpdate
 
 # Perfis de acesso possíveis: administrador ou membro comum.
@@ -43,15 +44,8 @@ class UsuarioCreate(UsuarioBase):
     @field_validator("senha")
     @classmethod
     def senha_forte(cls, valor: str) -> str:
-        """Exige que a senha tenha ao menos uma letra e um número.
-
-        A validação roda após a checagem de tamanho do ``Field`` e rejeita
-        senhas puramente alfabéticas ou puramente numéricas.
-        """
-        # ``isdigit``/``isalpha`` verificam a presença de dígitos e letras.
-        if not any(c.isdigit() for c in valor) or not any(c.isalpha() for c in valor):
-            raise ValueError("A senha deve conter letras e números")
-        return valor
+        """Exige que a senha tenha ao menos uma letra e um número."""
+        return validar_senha_forte(valor)
 
 
 class UsuarioResponse(BaseModel):
@@ -95,10 +89,11 @@ class UsuarioResumo(BaseModel):
 class UsuarioUpdate(PartialUpdate):
     """Payload de atualização parcial de usuário (visão administrativa).
 
-    Permite alterar também ``perfil`` e ``ativo``, além dos dados básicos.
+    Permite alterar dados básicos e ``perfil``. Ativação/desativação é feita
+    pelos endpoints específicos.
     """
 
-    # Cargo e setor são nullable no modelo; nome, e-mail, perfil e ativo não.
+    # Cargo e setor são nullable no modelo; nome, e-mail e perfil não.
     campos_limpaveis = frozenset({"cargo", "setor_id"})
 
     nome_completo: Optional[str] = Field(default=None, min_length=2, max_length=150)
@@ -106,8 +101,6 @@ class UsuarioUpdate(PartialUpdate):
     cargo: Optional[str] = Field(default=None, max_length=100)
     perfil: Optional[Perfil] = None
     setor_id: Optional[int] = None
-    # Permite ativar/desativar o usuário.
-    ativo: Optional[bool] = None
 
 
 class UsuarioSelfUpdate(PartialUpdate):

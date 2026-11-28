@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import './App.css'
-import { api, clearTokens, getAccessToken } from './api/client'
+import { api, clearTokens, getAccessToken, getRefreshToken, renovarToken } from './api/client'
 import type { Usuario } from './api/types'
 import Login from './components/Login'
 import Shell from './components/Shell'
@@ -36,21 +36,35 @@ function App() {
      * @returns Promise resolvida ao final da tentativa de restauração.
      */
     async function restaurarSessao() {
-      // Sem access token não há o que validar: libera a tela de login.
       if (!getAccessToken()) {
-        setCarregando(false)
+        if (!getRefreshToken()) {
+          setCarregando(false)
+          return
+        }
+
+        const renovado = await renovarToken()
+        if (!renovado) {
+          if (ativo) setCarregando(false)
+          return
+        }
+
+        try {
+          const tokens = await api.auth.me()
+          if (ativo) setUsuario(tokens)
+        } catch {
+          clearTokens()
+        } finally {
+          if (ativo) setCarregando(false)
+        }
         return
       }
 
       try {
-        // Valida o token atual no backend e recupera os dados do usuário.
         const atual = await api.auth.me()
         if (ativo) setUsuario(atual)
       } catch {
-        // Token inválido/expirado: limpa a sessão e volta para o login.
         clearTokens()
       } finally {
-        // Sempre encerra o estado de carregamento, mesmo em caso de erro.
         if (ativo) setCarregando(false)
       }
     }

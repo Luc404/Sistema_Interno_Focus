@@ -6,9 +6,10 @@ chave), além de impedir interação com chatbots offline.
 """
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.model.chatbot import ChatMensagem, Chatbot
+from app.model.usuario import Usuario
 from app.schemas.chatbot_schema import (
     STATUS_CHATBOT_VALIDOS,
     ChatbotCreate,
@@ -171,35 +172,46 @@ def deletar_chatbot(db: Session, chatbot: Chatbot) -> None:
     db.commit()
 
 
+def _serializar_mensagem(mensagem: ChatMensagem) -> dict:
+    return {
+        "id": mensagem.id,
+        "chatbot_id": mensagem.chatbot_id,
+        "usuario_id": mensagem.usuario_id,
+        "usuario_nome": getattr(getattr(mensagem, "usuario", None), "nome_completo", None),
+        "papel": mensagem.papel,
+        "conteudo": mensagem.conteudo,
+        "criado_em": mensagem.criado_em,
+    }
+
+
+def _serializar_pagina_mensagens(items: list[ChatMensagem], total: int, skip: int, limit: int):
+    pagina = montar_pagina(items, total, skip, limit)
+    pagina.items = [_serializar_mensagem(item) for item in items]
+    return pagina
+
+
 def listar_mensagens(
     db: Session,
     chatbot_id: int,
+    usuario: Usuario,
     skip: int = 0,
     limit: int = 100,
 ):
     """Lista o histórico de mensagens de um chatbot em ordem cronológica.
 
-    Args:
-        db: Sessão do SQLAlchemy.
-        chatbot_id: ID do chatbot cujo histórico será listado.
-        skip: Offset da paginação.
-        limit: Máximo de mensagens retornadas.
-
-    Returns:
-        Um objeto ``Page`` com as mensagens e o total do chatbot.
-
-    Raises:
-        Nenhuma exceção de negócio; erros de banco são propagados.
+    Membros visualizam apenas as próprias mensagens. Administradores visualizam
+    todas as mensagens do chatbot.
     """
     query = (
         db.query(ChatMensagem)
-        # Restringe ao chatbot informado.
+        .options(joinedload(ChatMensagem.usuario))
         .filter(ChatMensagem.chatbot_id == chatbot_id)
-        # Ordena da mensagem mais antiga para a mais recente.
-        .order_by(ChatMensagem.criado_em)
     )
+    if usuario.perfil != "ADMIN":
+        query = query.filter(ChatMensagem.usuario_id == usuario.id)
+    query = query.order_by(ChatMensagem.criado_em)
     items, total = paginar(query, skip, limit)
-    return montar_pagina(items, total, skip, limit)
+    return _serializar_pagina_mensagens(items, total, skip, limit)
 
 
 def _gerar_resposta(conteudo: str) -> str:
@@ -244,29 +256,10 @@ def _gerar_resposta(conteudo: str) -> str:
 def enviar_mensagem(
     db: Session,
     chatbot: Chatbot,
-    usuario_id: int,
+    usuario: Usuario,
     conteudo: str,
-) -> tuple[ChatMensagem, ChatMensagem]:
-    """Registra a mensagem do usuário e gera/persiste a resposta do chatbot.
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        chatbot: Chatbot que receberá a mensagem.
-        usuario_id: ID do usuário que enviou a mensagem.
-        conteudo: Texto da mensagem.
-
-    Returns:
-        Uma tupla ``(mensagem_usuario, resposta)`` com ambos os registros já
-        persistidos e recarregados do banco.
-
-    Raises:
-        HTTPException: 409 quando o chatbot está offline.
-    """
-    # SEMÂNTICA UNIFICADA: usamos o helper do schema, cuja regra é "qualquer
-    # status diferente de OFFLINE pode conversar". Com isso IDLE (assim como
-    # ACTIVE e ONLINE) envia mensagens normalmente; apenas OFFLINE devolve
-    # 409, mantendo a resposta existente. As respostas simuladas abaixo não
-    # foram alteradas.
+) -> tuple[dict, dict]:
+    """Registra a mensagem do usuário e gera/persiste a resposta do chatbot."""
     if not status_aceita_mensagens(chatbot.status):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -275,24 +268,23 @@ def enviar_mensagem(
 
     mensagem_usuario = ChatMensagem(
         chatbot_id=chatbot.id,
-        usuario_id=usuario_id,
+        usuario_id=usuario.id,
         papel="USER",
         conteudo=conteudo,
     )
     db.add(mensagem_usuario)
-    # flush envia o INSERT sem encerrar a transação, garantindo que a mensagem
-    # do usuário exista antes de criar a resposta na mesma transação.
     db.flush()
 
     resposta = ChatMensagem(
         chatbot_id=chatbot.id,
-        usuario_id=usuario_id,
+        usuario_id=usuario.id,
         papel="ASSISTANT",
         conteudo=_gerar_resposta(conteudo),
     )
     db.add(resposta)
-    # Um único commit persiste as duas mensagens de forma atômica.
     db.commit()
     db.refresh(mensagem_usuario)
     db.refresh(resposta)
-    return mensagem_usuario, resposta
+    mensagem_usuario.usuario = usuario
+    resposta.usuario = usuario
+    return _serializar_mensagem(mensagem_usuario), _serializar_mensagem(resposta)

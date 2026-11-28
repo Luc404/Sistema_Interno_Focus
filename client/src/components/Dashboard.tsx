@@ -79,20 +79,6 @@ function labelStatusTarefa(status: TarefaPessoal['status']): string {
 }
 
 /**
- * Retorna a classe visual do pill conforme o status da tarefa.
- * Cada cor tem significado próprio: azul = andamento, verde = pronto,
- * âmbar = aguardando ação.
- *
- * @param status Status persistido na tarefa.
- * @returns Nome da classe CSS do pill.
- */
-function pillTarefa(status: TarefaPessoal['status']): string {
-  if (status === 'EM_ANDAMENTO') return 'pill-blue'
-  if (status === 'CONCLUIDA') return 'pill-green'
-  return 'pill-amber'
-}
-
-/**
  * Formata apenas o horário de uma data ISO.
  *
  * @param iso Data/hora no formato devolvido pela API.
@@ -124,6 +110,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
   const [resumo, setResumo] = useState<DashboardResumo | null>(null)
   const [tarefas, setTarefas] = useState<TarefaPessoal[]>([])
   const [setores, setSetores] = useState<Setor[]>([])
+  const [usuariosAtivos, setUsuariosAtivos] = useState<Usuario[]>([])
   // Saúde do serviço vem de /health, fora do prefixo /api da API de negócio.
   const [saude, setSaude] = useState<SaudeResumo | null>(null)
   // `true` quando nem o healthcheck respondeu: tratamos como banco degradado.
@@ -150,12 +137,14 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
       setErro(null)
 
       try {
-        const [dadosResumo, paginaTarefas, paginaSetores, dadosSaude] = await Promise.all([
-          api.dashboard.resumo(),
-          api.tarefas.minhas({ limit: 5 }),
-          api.setores.list({ limit: 6, status: 'ATIVO' }),
-          api.health().catch(() => null),
-        ])
+        const [dadosResumo, paginaTarefas, paginaSetores, dadosSaude, paginaUsuarios] =
+          await Promise.all([
+            api.dashboard.resumo(),
+            api.tarefas.minhas({ limit: 5 }),
+            api.setores.list({ limit: 6, status: 'ATIVO' }),
+            api.health().catch(() => null),
+            api.usuarios.list({ limit: 8, ativo: true }).catch(() => null),
+          ])
 
         if (!ativo) return
         setResumo(dadosResumo)
@@ -163,6 +152,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
         setSetores(paginaSetores.items)
         setSaude(dadosSaude)
         setSaudeIndisponivel(dadosSaude === null)
+        setUsuariosAtivos(paginaUsuarios?.items ?? [])
       } catch (error) {
         if (!ativo) return
         setErro(
@@ -182,27 +172,17 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
     }
   }, [])
 
-  /**
-   * Alterna a conclusão de uma tarefa diretamente no dashboard.
-   * A lista é atualizada no estado local com a resposta da API para que o
-   * checkbox reflita o status persistido sem depender de um recarregamento.
-   *
-   * @param tarefa Tarefa cujo checkbox foi clicado.
-   */
-  async function alternarTarefa(tarefa: TarefaPessoal) {
-    // Ignora cliques repetidos enquanto a requisição anterior não termina.
-    if (tarefaAlterando !== null) return
-    const novoStatus: TarefaPessoal['status'] =
-      tarefa.status === 'CONCLUIDA' ? 'PENDENTE' : 'CONCLUIDA'
+  async function alterarStatusTarefa(tarefa: TarefaPessoal, novoStatus: TarefaPessoal['status']) {
+    if (tarefaAlterando !== null || tarefa.status === novoStatus) return
 
     setTarefaAlterando(tarefa.id)
+    setErroTarefa(null)
     try {
       const atualizada = await api.tarefas.status(tarefa.id, novoStatus)
       setTarefas((itens) =>
         itens.map((item) => (item.id === atualizada.id ? atualizada : item)),
       )
     } catch (error) {
-      // Erro local: mantém o restante do painel visível para o usuário.
       setErroTarefa(
         error instanceof ApiError
           ? error.message
@@ -211,6 +191,12 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
     } finally {
       setTarefaAlterando(null)
     }
+  }
+
+  function proximoStatusTarefa(status: TarefaPessoal['status']): TarefaPessoal['status'] {
+    if (status === 'PENDENTE') return 'EM_ANDAMENTO'
+    if (status === 'EM_ANDAMENTO') return 'CONCLUIDA'
+    return 'PENDENTE'
   }
 
   // Usa apenas o primeiro nome na saudação para tornar o texto mais pessoal.
@@ -363,36 +349,42 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
             {tarefas.length === 0 && (
               <div className="empty-inline">Nenhuma tarefa cadastrada.</div>
             )}
-            {tarefas.map((tarefa) => (
-              <div className="list-row" key={tarefa.id}>
-                {/*
-                  Botão real (e não apenas um span decorativo) para permitir
-                  conclusão por mouse, teclado e leitor de tela.
-                */}
-                <button
-                  type="button"
-                  className={`checkbox${tarefa.status === 'CONCLUIDA' ? ' checked' : ''}`}
-                  onClick={() => void alternarTarefa(tarefa)}
-                  disabled={tarefaAlterando !== null}
-                  aria-label={
-                    tarefa.status === 'CONCLUIDA'
-                      ? `Reabrir tarefa ${tarefa.titulo}`
-                      : `Concluir tarefa ${tarefa.titulo}`
-                  }
-                  aria-pressed={tarefa.status === 'CONCLUIDA'}
-                >
-                  {tarefa.status === 'CONCLUIDA' && <IconCheck size={12} />}
-                </button>
-                <div className="list-row-body">
-                  <strong className={tarefa.status === 'CONCLUIDA' ? 'strike' : ''}>
-                    {tarefa.titulo}
-                  </strong>
+            {tarefas.map((tarefa) => {
+              const proximo = proximoStatusTarefa(tarefa.status)
+              return (
+                <div className="list-row" key={tarefa.id}>
+                  <button
+                    type="button"
+                    className={`checkbox${tarefa.status === 'CONCLUIDA' ? ' checked' : ''}`}
+                    onClick={() => void alterarStatusTarefa(tarefa, proximo)}
+                    disabled={tarefaAlterando !== null}
+                    aria-label={`Alterar status para ${labelStatusTarefa(proximo).toLowerCase()}`}
+                    title={`Alterar para ${labelStatusTarefa(proximo).toLowerCase()}`}
+                    aria-pressed={tarefa.status === 'CONCLUIDA'}
+                  >
+                    {tarefa.status === 'CONCLUIDA' && <IconCheck size={12} />}
+                  </button>
+                  <div className="list-row-body">
+                    <strong className={tarefa.status === 'CONCLUIDA' ? 'strike' : ''}>
+                      {tarefa.titulo}
+                    </strong>
+                  </div>
+                  <select
+                    className="chip"
+                    value={tarefa.status}
+                    disabled={tarefaAlterando !== null}
+                    onChange={(evento) =>
+                      void alterarStatusTarefa(tarefa, evento.target.value as TarefaPessoal['status'])
+                    }
+                    aria-label={`Status da tarefa ${tarefa.titulo}`}
+                  >
+                    <option value="PENDENTE">PENDENTE</option>
+                    <option value="EM_ANDAMENTO">EM ANDAMENTO</option>
+                    <option value="CONCLUIDA">CONCLUÍDA</option>
+                  </select>
                 </div>
-                <span className={`pill ${pillTarefa(tarefa.status)}`}>
-                  {labelStatusTarefa(tarefa.status)}
-                </span>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </section>
 
@@ -411,19 +403,26 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
           </div>
           <div className="team">
             <div className="team-avatars">
-              {setores.slice(0, 4).map((setor) => (
-                <span className="avatar" key={setor.id}>
-                  {setor.nome.charAt(0).toUpperCase()}
+              {(usuariosAtivos.length > 0 ? usuariosAtivos : setores).slice(0, 4).map((item) => (
+                <span className="avatar" key={`${usuariosAtivos.length > 0 ? 'u' : 's'}-${item.id}`} title={'nome_completo' in item ? item.nome_completo : item.nome}>
+                  {('nome_completo' in item ? item.nome_completo : item.nome)
+                    .charAt(0)
+                    .toUpperCase()}
                 </span>
               ))}
-              {setores.length > 4 && (
-                <span className="avatar avatar-more">+{setores.length - 4}</span>
+              {(usuariosAtivos.length > 0 ? usuariosAtivos.length : setores.length) > 4 && (
+                <span className="avatar avatar-more">
+                  +{(usuariosAtivos.length > 0 ? usuariosAtivos.length : setores.length) - 4}
+                </span>
               )}
             </div>
             <div className="team-meta">
               <strong>{resumo?.usuarios_ativos ?? 0} colaboradores ativos</strong>
               <span>
-                <IconUsers size={15} /> Distribuídos em {resumo?.setores_ativos ?? 0} setores
+                <IconUsers size={15} />{' '}
+                {usuariosAtivos.length > 0
+                  ? 'Amostra de usuários ativos'
+                  : `Distribuídos em ${resumo?.setores_ativos ?? 0} setores`}
               </span>
             </div>
           </div>

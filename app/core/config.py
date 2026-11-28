@@ -66,6 +66,7 @@ class Settings(BaseSettings):
             "",
             "troque-esta-chave-em-producao",
             "chave-de-teste-com-mais-de-32-caracteres",
+            "troque-por-uma-chave-aleatoria-com-no-minimo-32-caracteres",
         }
         if chave_insegura or len(self.secret_key) < 32:
             raise ValueError(

@@ -157,38 +157,38 @@ def _validar_categoria_pasta(db: Session, categoria_id: int | None, pasta_id: in
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta não encontrada")
 
 
+def _validar_extensao(caminho: Path) -> None:
+    extensao = caminho.suffix.lower()
+    if extensao not in EXTENSOES_PERMITIDAS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Extensão de arquivo não permitida: {extensao or 'sem extensão'}",
+        )
+
+
 def criar_arquivo(db: Session, arquivo_dto: ArquivoCreate, usuario_id: int) -> Arquivo:
-    """Cadastra metadados de um arquivo já existente (sem upload físico).
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        arquivo_dto: Dados de criação do arquivo.
-        usuario_id: ID do usuário que está cadastrando o arquivo.
-
-    Returns:
-        A instância de ``Arquivo`` persistida e recarregada do banco.
-
-    Raises:
-        HTTPException: 404 quando categoria/pasta informadas não existem.
-        Erros de integridade/banco são propagados pelo SQLAlchemy.
-    """
-    # Garante que os vínculos opcionais apontem para registros existentes.
+    """Cadastra metadados de um arquivo já existente dentro de UPLOAD_DIR."""
     _validar_categoria_pasta(db, arquivo_dto.categoria_id, arquivo_dto.pasta_id)
-    # Nunca confia no caminho recebido: ele é normalizado e confinado ao UPLOAD_DIR.
     caminho_seguro = _caminho_seguro(arquivo_dto.caminho_arquivo)
+    _validar_extensao(caminho_seguro)
+    if not caminho_seguro.exists() or not caminho_seguro.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Arquivo não encontrado no diretório de upload",
+        )
+    tipo_mime = mimetypes.guess_type(caminho_seguro.name)[0] or "application/octet-stream"
+    tamanho_bytes = caminho_seguro.stat().st_size
     novo_arquivo = Arquivo(
         titulo=arquivo_dto.titulo,
         categoria=arquivo_dto.categoria,
         categoria_id=arquivo_dto.categoria_id,
         pasta_id=arquivo_dto.pasta_id,
         caminho_arquivo=str(caminho_seguro),
-        tipo_mime=arquivo_dto.tipo_mime,
-        tamanho_bytes=arquivo_dto.tamanho_bytes,
+        tipo_mime=tipo_mime,
+        tamanho_bytes=tamanho_bytes,
         usuario_id=usuario_id,
     )
     db.add(novo_arquivo)
-    # commit efetiva a transação; refresh recarrega campos gerados pelo banco
-    # (como o ID e timestamps default).
     db.commit()
     db.refresh(novo_arquivo)
     return novo_arquivo
@@ -203,57 +203,27 @@ def salvar_upload(
     categoria_id: int | None = None,
     pasta_id: int | None = None,
 ) -> Arquivo:
-    """Grava fisicamente o conteúdo de um upload e cadastra seus metadados.
-
-    O arquivo é salvo em disco com um nome aleatório (UUID) para evitar
-    colisões e preservar apenas a extensão original. O tamanho é controlado
-    durante a leitura em blocos, abortando se ultrapassar o limite configurado.
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        upload: Arquivo recebido via multipart/form-data.
-        titulo: Título exibido na biblioteca.
-        usuario_id: ID do usuário dono do arquivo.
-        categoria: Nome textual da categoria (opcional).
-        categoria_id: ID da categoria relacionada (opcional).
-        pasta_id: ID da pasta relacionada (opcional).
-
-    Returns:
-        A instância de ``Arquivo`` persistida com caminho e tamanho reais.
-
-    Raises:
-        HTTPException: 404 para categoria/pasta inexistente, 400 quando o upload
-            não possui nome e 413 quando o arquivo excede o limite de tamanho.
-        Qualquer outra exceção durante a escrita é propagada após remover o
-        arquivo parcialmente gravado.
-    """
+    """Grava fisicamente o conteúdo de um upload e cadastra seus metadados."""
     settings = get_settings()
-    # Valida vínculos antes de gravar qualquer byte em disco.
     _validar_categoria_pasta(db, categoria_id, pasta_id)
 
     if not upload.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Arquivo sem nome")
 
-    # Extrai apenas a extensão original (em minúsculas) para compor o nome seguro.
     extensao = Path(upload.filename).suffix.lower()
-    # Whitelist bloqueia extensões executáveis/scripts independentemente do MIME.
     if extensao not in EXTENSOES_PERMITIDAS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Extensão de arquivo não permitida: {extensao or 'sem extensão'}",
         )
-    # UUID4 evita sobrescrita e nomes previsíveis no diretório de upload.
     nome_seguro = f"{uuid4().hex}{extensao}"
     destino = settings.upload_path / nome_seguro
 
     tamanho = 0
     try:
-        # Abre o destino em modo binário de escrita.
         with destino.open("wb") as saida:
-            # Lê em blocos de 1 MiB para não carregar arquivos grandes na memória.
             while chunk := upload.file.read(1024 * 1024):
                 tamanho += len(chunk)
-                # Interrompe assim que o limite configurado for excedido.
                 if tamanho > settings.max_upload_size_bytes:
                     raise HTTPException(
                         status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -261,17 +231,10 @@ def salvar_upload(
                     )
                 saida.write(chunk)
     except Exception:
-        # Em caso de falha, remove o arquivo parcial e propaga o erro original.
         destino.unlink(missing_ok=True)
         raise
 
-    # Determina o MIME: prioriza o informado no upload, tenta inferir pela
-    # extensão e, por fim, usa o tipo binário genérico.
-    tipo_mime = (
-        upload.content_type
-        or mimetypes.guess_type(upload.filename)[0]
-        or "application/octet-stream"
-    )
+    tipo_mime = mimetypes.guess_type(destino.name)[0] or "application/octet-stream"
 
     arquivo = Arquivo(
         titulo=titulo,
@@ -290,32 +253,15 @@ def salvar_upload(
 
 
 def atualizar_arquivo(db: Session, arquivo: Arquivo, dados: dict) -> Arquivo:
-    """Atualiza parcialmente os campos de um arquivo.
-
-    Args:
-        db: Sessão do SQLAlchemy.
-        arquivo: Instância já carregada que será modificada.
-        dados: Dicionário com os campos a alterar (apenas chaves presentes).
-
-    Returns:
-        A instância de ``Arquivo`` atualizada e recarregada do banco.
-
-    Raises:
-        HTTPException: 404 quando categoria/pasta informadas não existem.
-    """
-    # Se algum vínculo está sendo alterado, valida os valores efetivos
-    # (usando o valor atual do registro quando a chave não veio no payload).
     if "categoria_id" in dados or "pasta_id" in dados:
         _validar_categoria_pasta(
             db,
             dados.get("categoria_id", arquivo.categoria_id),
             dados.get("pasta_id", arquivo.pasta_id),
         )
-    # Defesa em profundidade: se um dia ``caminho_arquivo`` entrar no payload de
-    # PATCH, ele passa pela mesma validação de confinement do cadastro.
-    if "caminho_arquivo" in dados:
-        dados["caminho_arquivo"] = str(_caminho_seguro(dados["caminho_arquivo"]))
-    # Aplica dinamicamente cada campo recebido no objeto ORM.
+    dados.pop("caminho_arquivo", None)
+    dados.pop("tipo_mime", None)
+    dados.pop("tamanho_bytes", None)
     for campo, valor in dados.items():
         setattr(arquivo, campo, valor)
     db.commit()

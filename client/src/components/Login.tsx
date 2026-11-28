@@ -64,11 +64,10 @@ export default function Login({ onLogin }: LoginProps) {
 
   /** Alterna entre login e criação do primeiro administrador. */
   function alternarModo() {
-    // Inverte o modo atual usando a forma funcional para evitar estado defasado.
     setModoRegistro((valor) => !valor)
-    // Limpa erro e campos sensíveis ao trocar de modo.
     setErro(null)
     setNome('')
+    setEmail('')
     setSenha('')
   }
 

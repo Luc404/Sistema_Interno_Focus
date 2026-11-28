@@ -5,7 +5,14 @@ senha. São usados pelos endpoints de autenticação para validar as
 requisições e padronizar as respostas.
 """
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+def validar_senha_forte(valor: str) -> str:
+    """Exige que a senha tenha ao menos uma letra e um número."""
+    if not any(c.isdigit() for c in valor) or not any(c.isalpha() for c in valor):
+        raise ValueError("A senha deve conter letras e números")
+    return valor
 
 
 class LoginRequest(BaseModel):
@@ -44,3 +51,9 @@ class AlterarSenhaRequest(BaseModel):
     senha_atual: str
     # Nova senha, exigindo entre 8 e 128 caracteres.
     nova_senha: str = Field(min_length=8, max_length=128)
+
+    @field_validator("nova_senha")
+    @classmethod
+    def senha_forte(cls, valor: str) -> str:
+        """Exige que a nova senha tenha ao menos uma letra e um número."""
+        return validar_senha_forte(valor)
