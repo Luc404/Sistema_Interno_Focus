@@ -42,8 +42,8 @@ SENHA_DB=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
 CHAVE_JWT=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
 
 # Para o caso de você ter aberto um terminal novo entre uma etapa e outra.
-: "${SENHA_DB:?Rode a linha 40 antes deste bloco}"
-: "${CHAVE_JWT:?Rode a linha 41 antes deste bloco}"
+: "${SENHA_DB:?Rode a linha 41 antes deste bloco}"
+: "${CHAVE_JWT:?Rode a linha 42 antes deste bloco}"
 
 # Correção: o `-c` do psql NÃO interpola variáveis `:'senha'`; o servidor recebe
 # o dois-pontos literal e responde "syntax error at or near :".
@@ -83,10 +83,29 @@ unset SENHA_DB CHAVE_JWT
 Explicação:
 
 1. `cp .env.example .env` cria o arquivo realmente lido pela aplicação.
-2. `SENHA_DB` e `CHAVE_JWT` são geradas no terminal e não aparecem na tela. As duas linhas `: "${VAR:?...}"` só conferem se elas ainda existem; se você abriu outro terminal, pare com erro dizendo para rodar as linhas 40 e 41 de novo.
+2. `SENHA_DB` e `CHAVE_JWT` são geradas no terminal e não aparecem na tela. As duas linhas `: "${VAR:?...}"` só conferem se elas ainda existem; se você abriu outro terminal, pare com erro dizendo para rodar as linhas 41 e 42 de novo.
 3. `ALTER USER` redefine a senha do role `postgres` no PostgreSQL local. Digite sua senha do sistema quando o `sudo` pedir. A forma com `psql -v senha=... -c "... :'senha'"` estava errada: `-c` envia a string direto ao servidor e não processa variáveis do `psql`, por isso apareceu `syntax error at or near ":"`. A versão corrigida usa `${SENHA_DB}` do próprio shell dentro da SQL.
 4. O bloco Python atualiza `DATABASE_URL`, `SECRET_KEY` e as credenciais iniciais de admin no `.env`.
 5. `unset` remove as variáveis da sessão.
+
+Se, ao colar o bloco Python, o terminal mostrar linhas estranhas como `PYquivo.write_text...`, isso é artefato de eco/quebra de linha do terminal; o que importa é conferir o resultado sem imprimir os segredos:
+
+```bash
+python - <<'PY'
+from pathlib import Path
+
+dados = {
+    linha.split('=', 1)[0]: linha.split('=', 1)[1]
+    for linha in Path('.env').read_text(encoding='utf-8').splitlines()
+    if '=' in linha and not linha.startswith('#')
+}
+print('DATABASE_URL senha preenchida:', 'postgres:@' not in dados.get('DATABASE_URL', ''))
+print('SECRET_KEY placeholder:', dados.get('SECRET_KEY') == 'troque-esta-chave-em-producao')
+print('SECRET_KEY tamanho:', len(dados.get('SECRET_KEY', '')))
+PY
+```
+
+Resultado esperado: `True`, `False`, `64`.
 
 Se o banco `sistema_focus_db` não existir:
 
@@ -102,10 +121,38 @@ sudo systemctl start postgresql
 
 ## 1.2 Aplicar as migrações no banco real
 
-Depois do `.env` correto:
+Em um banco **totalmente vazio**, bastaria:
 
 ```bash
 alembic upgrade head
+```
+
+No banco real deste projeto, porém, já existiam 9 tabelas antigas (`arquivos`, `items_backlog`, `links`, `mensalidades_clientes`, `participantes_reuniao`, `reunioes`, `setores`, `tarefas_pessoais`, `usuarios`) com dados, mas a tabela `alembic_version` não existia. Rodar `alembic upgrade head` direto gerou:
+
+```text
+psycopg2.errors.DuplicateTable: relation "mensalidades_clientes" already exists
+```
+
+Isso aconteceu porque o Alembic achou que precisava executar a migration inicial do zero. **Não apague as tabelas nem o banco**: há dados nele. Para reconciliar sem perder nada:
+
+```bash
+# 1) Cria somente as tabelas que faltam (categorias, pastas, chatbots,
+#    notebooks, notificacoes e chat_mensagens). create_all é idempotente:
+#    não apaga nem altera tabelas que já existem.
+python -c 'from app.database import init_db; init_db()'
+
+# 2) Marca a estrutura antiga como já correspondente à migration inicial.
+alembic stamp 42f6057dee67
+
+# 3) Aplica a única migration que ainda faltava: token_version em usuarios.
+alembic upgrade head
+```
+
+Saída esperada das etapas 2 e 3:
+
+```text
+INFO  [alembic.runtime.migration] Running stamp_revision  -> 42f6057dee67
+INFO  [alembic.runtime.migration] Running upgrade 42f6057dee67 -> c7a9f2e4b1d3, adiciona token_version em usuarios
 ```
 
 A revisão `c7a9f2e4b1d3` cria `usuarios.token_version`, marca as linhas antigas com `1` para invalidar JWTs emitidos antes da migração e mantém o padrão `0` para novos registros.
@@ -121,11 +168,8 @@ with engine.connect() as conn:
     print('SELECT 1:', conn.execute(text('select 1')).scalar())
     colunas = [c['name'] for c in inspect(conn).get_columns('usuarios')]
     print('token_version:', 'token_version' in colunas)
-    try:
-        versoes = conn.execute(text('select version_num from alembic_version')).scalars().all()
-        print('alembic:', versoes)
-    except Exception:
-        print('alembic: tabela alembic_version nao existe')
+    versoes = conn.execute(text('select version_num from alembic_version')).scalars().all()
+    print('alembic:', versoes)
 PY
 ```
 
@@ -134,8 +178,10 @@ Resultado esperado:
 ```text
 SELECT 1: 1
 token_version: True
-alembic: ['42f6057dee67', 'c7a9f2e4b1d3']
+alembic: ['c7a9f2e4b1d3']
 ```
+
+O `alembic_version` guarda apenas a revisão atual (head), não o histórico inteiro; por isso `['c7a9f2e4b1d3']` é o estado correto.
 
 ## 1.3 Validar a API no navegador
 
