@@ -16,7 +16,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
-import type { Arquivo, Categoria, Link, Pasta, Usuario } from '../api/types'
+import type { Arquivo, ArquivoEstatisticas, Categoria, Link, Pasta, Usuario } from '../api/types'
 import Modal from './Modal'
 import {
   IconCalendar,
@@ -157,7 +157,9 @@ export default function Librarium({ usuario }: LibrariumProps) {
 
   // Dados da biblioteca
   const [arquivos, setArquivos] = useState<Arquivo[]>([])
-  const [arquivosResumo, setArquivosResumo] = useState<Arquivo[]>([])
+  const [estatisticasArquivos, setEstatisticasArquivos] = useState<ArquivoEstatisticas | null>(
+    null,
+  )
   const [totalArquivos, setTotalArquivos] = useState(0)
   const [links, setLinks] = useState<Link[]>([])
   const [categorias, setCategorias] = useState<Categoria[]>([])
@@ -221,7 +223,6 @@ export default function Librarium({ usuario }: LibrariumProps) {
 
   const ehAdmin = usuario.perfil === 'ADMIN'
   const mostrarContagens = true
-  const baseContagem = arquivosResumo.length > 0 ? arquivosResumo : arquivos
 
   // Carrega categorias e pastas uma única vez.
   useEffect(() => {
@@ -295,28 +296,16 @@ export default function Librarium({ usuario }: LibrariumProps) {
   useEffect(() => {
     let ativo = true
 
-    async function carregarResumoArquivos() {
+    async function carregarEstatisticas() {
       try {
-        const todos: Arquivo[] = []
-        let skip = 0
-        const limit = 500
-        let total = 0
-
-        do {
-          const pagina = await api.arquivos.list({ skip, limit })
-          todos.push(...pagina.items)
-          total = pagina.total
-          skip += pagina.items.length
-          if (pagina.items.length === 0) break
-        } while (skip < total && skip < 5000)
-
-        if (ativo) setArquivosResumo(todos)
+        const dados = await api.arquivos.estatisticas()
+        if (ativo) setEstatisticasArquivos(dados)
       } catch {
-        if (ativo) setArquivosResumo([])
+        if (ativo) setEstatisticasArquivos(null)
       }
     }
 
-    void carregarResumoArquivos()
+    void carregarEstatisticas()
     return () => {
       ativo = false
     }
@@ -335,8 +324,24 @@ export default function Librarium({ usuario }: LibrariumProps) {
     ? links.filter((link) => link.categoria === filtroCategoriaLink)
     : links
 
-  const tamanhoTotal = baseContagem.reduce((total, arquivo) => total + arquivo.tamanho_bytes, 0)
-  const totalArquivosContagem = arquivosResumo.length > 0 ? arquivosResumo.length : totalArquivos
+  const tamanhoTotal =
+    estatisticasArquivos?.tamanho_bytes ??
+    arquivos.reduce((total, arquivo) => total + arquivo.tamanho_bytes, 0)
+  const totalArquivosContagem = estatisticasArquivos?.total ?? totalArquivos
+
+  function totalPorCategoria(categoriaId: number): number {
+    if (estatisticasArquivos) {
+      return estatisticasArquivos.por_categoria[String(categoriaId)] ?? 0
+    }
+    return arquivos.filter((arquivo) => arquivo.categoria_id === categoriaId).length
+  }
+
+  function totalPorPasta(pastaId: number): number {
+    if (estatisticasArquivos) {
+      return estatisticasArquivos.por_pasta[String(pastaId)] ?? 0
+    }
+    return arquivos.filter((arquivo) => arquivo.pasta_id === pastaId).length
+  }
 
   /** Alterna a aba e limpa filtros para evitar combinações inválidas. */
   function mudarAba(novaAba: 'arquivos' | 'links') {
@@ -743,9 +748,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                     {mostrarContagens && <b>{totalArquivosContagem}</b>}
                   </li>
                   {categorias.map((categoria) => {
-                    const total = baseContagem.filter(
-                      (arquivo) => arquivo.categoria_id === categoria.id,
-                    ).length
+                    const total = totalPorCategoria(categoria.id)
                     return (
                       <li
                         key={categoria.id}
@@ -815,9 +818,7 @@ export default function Librarium({ usuario }: LibrariumProps) {
                     </span>
                   </li>
                   {pastas.map((pasta) => {
-                    const total = baseContagem.filter(
-                      (arquivo) => arquivo.pasta_id === pasta.id,
-                    ).length
+                    const total = totalPorPasta(pasta.id)
                     return (
                       <li
                         key={pasta.id}

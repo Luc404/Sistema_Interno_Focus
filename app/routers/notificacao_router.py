@@ -62,6 +62,14 @@ def listar_minhas_notificacoes(
     )
 
 
+@router.get("/contador")
+def contador_notificacoes(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    return {"nao_lidas": notificacao_service.contar_nao_lidas(db, usuario.id)}
+
+
 @router.patch("/ler-todas", response_model=Mensagem)
 def marcar_todas_como_lidas(
     db: Session = Depends(get_db),

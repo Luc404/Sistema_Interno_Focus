@@ -56,6 +56,13 @@ class ArquivoResponse(BaseModel):
         return Path(valor).name
 
 
+class ArquivoEstatisticas(BaseModel):
+    total: int
+    tamanho_bytes: int
+    por_categoria: dict[str, int]
+    por_pasta: dict[str, int]
+
+
 class ArquivoUpdate(PartialUpdate):
     """Payload de atualização parcial de um arquivo.
 

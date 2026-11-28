@@ -30,7 +30,12 @@ from sqlalchemy.orm import Session
 from app.core.deps import ensure_owner_or_admin, get_current_user
 from app.database import get_db
 from app.model.usuario import Usuario
-from app.schemas.arquivo_schema import ArquivoCreate, ArquivoResponse, ArquivoUpdate
+from app.schemas.arquivo_schema import (
+    ArquivoCreate,
+    ArquivoEstatisticas,
+    ArquivoResponse,
+    ArquivoUpdate,
+)
 from app.schemas.common import Mensagem, Page
 from app.services import arquivo_service
 
@@ -122,6 +127,14 @@ def listar_arquivos(
         pasta_id=pasta_id,
         usuario_id=usuario_id,
     )
+
+
+@router.get("/estatisticas", response_model=ArquivoEstatisticas)
+def estatisticas_arquivos(
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+):
+    return arquivo_service.estatisticas_arquivos(db)
 
 
 @router.get("/{arquivo_id}", response_model=ArquivoResponse)

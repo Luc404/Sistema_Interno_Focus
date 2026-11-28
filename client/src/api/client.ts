@@ -10,6 +10,7 @@
  */
 import type {
   Arquivo,
+  ArquivoEstatisticas,
   BacklogItem,
   BacklogPayload,
   Categoria,
@@ -544,6 +545,8 @@ export const api = {
     list: (params?: Record<string, string | number | boolean | null | undefined>) =>
       request<Page<Arquivo>>(`/arquivos/${queryString(params)}`),
 
+    estatisticas: () => request<ArquivoEstatisticas>('/arquivos/estatisticas'),
+
     /**
      * Envia um arquivo via FormData, associando categoria e pasta opcionais.
      *
@@ -1053,6 +1056,7 @@ export const api = {
      */
     minhas: (params?: Record<string, string | number | boolean | null | undefined>) =>
       request<Page<Notificacao>>(`/notificacoes/minhas${queryString(params)}`),
+    contador: () => request<{ nao_lidas: number }>('/notificacoes/contador'),
     /**
      * Cria uma notificação para um destinatário (somente ADMIN no backend).
      *

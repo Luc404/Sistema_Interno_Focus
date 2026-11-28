@@ -218,6 +218,13 @@ export interface Arquivo {
   usuario_id: number
 }
 
+export interface ArquivoEstatisticas {
+  total: number
+  tamanho_bytes: number
+  por_categoria: Record<string, number>
+  por_pasta: Record<string, number>
+}
+
 /** Categoria usada para filtrar arquivos na biblioteca. */
 export interface Categoria {
   id: number

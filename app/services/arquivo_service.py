@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -134,6 +135,27 @@ def listar_arquivos(
     # paginar executa o count total e aplica offset/limit na query.
     items, total = paginar(query, skip, limit)
     return montar_pagina(items, total, skip, limit)
+
+
+def estatisticas_arquivos(db: Session) -> dict:
+    total = db.query(func.count(Arquivo.id)).scalar() or 0
+    tamanho = db.query(func.coalesce(func.sum(Arquivo.tamanho_bytes), 0)).scalar() or 0
+    por_categoria = dict(
+        db.query(Arquivo.categoria_id, func.count(Arquivo.id))
+        .group_by(Arquivo.categoria_id)
+        .all()
+    )
+    por_pasta = dict(
+        db.query(Arquivo.pasta_id, func.count(Arquivo.id))
+        .group_by(Arquivo.pasta_id)
+        .all()
+    )
+    return {
+        "total": total,
+        "tamanho_bytes": tamanho,
+        "por_categoria": {str(chave): valor for chave, valor in por_categoria.items()},
+        "por_pasta": {str(chave): valor for chave, valor in por_pasta.items()},
+    }
 
 
 def _validar_categoria_pasta(db: Session, categoria_id: int | None, pasta_id: int | None) -> None:

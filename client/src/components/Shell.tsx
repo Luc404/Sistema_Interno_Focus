@@ -190,6 +190,7 @@ export default function Shell({
 
   // Notificações
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
+  const [notificacoesNaoLidas, setNotificacoesNaoLidas] = useState(0)
   const [notificacoesAbertas, setNotificacoesAbertas] = useState(false)
   const [carregandoNotificacoes, setCarregandoNotificacoes] = useState(false)
 
@@ -305,7 +306,7 @@ export default function Shell({
     }
   }
 
-  const naoLidas = notificacoes.filter((item) => !item.lida).length
+  const naoLidas = notificacoesNaoLidas
 
   // Fecha os popovers ao clicar fora ou pressionar Escape.
   useEffect(() => {
@@ -345,8 +346,14 @@ export default function Shell({
     async function carregar() {
       setCarregandoNotificacoes(true)
       try {
-        const pagina = await api.notificacoes.minhas({ limit: 500 })
-        if (ativo) setNotificacoes(pagina.items)
+        const [pagina, contador] = await Promise.all([
+          api.notificacoes.minhas({ limit: 500 }),
+          api.notificacoes.contador(),
+        ])
+        if (ativo) {
+          setNotificacoes(pagina.items)
+          setNotificacoesNaoLidas(contador.nao_lidas)
+        }
       } catch {
         // Falha silenciosa: o sino simplesmente fica sem itens.
       } finally {
@@ -416,6 +423,7 @@ export default function Shell({
             item.id === notificacao.id ? { ...item, lida: true } : item,
           ),
         )
+        setNotificacoesNaoLidas((valor) => Math.max(0, valor - 1))
       } catch {
         // Mesmo se falhar, permitimos a navegação.
       }
@@ -431,6 +439,7 @@ export default function Shell({
     try {
       await api.notificacoes.lerTodas()
       setNotificacoes((itens) => itens.map((item) => ({ ...item, lida: true })))
+      setNotificacoesNaoLidas(0)
     } catch {
       // Mantém o estado atual em caso de falha.
     }
@@ -439,8 +448,12 @@ export default function Shell({
   /** Remove uma notificação da lista. */
   async function excluirNotificacao(id: number) {
     try {
+      const removida = notificacoes.find((item) => item.id === id)
       await api.notificacoes.remove(id)
       setNotificacoes((itens) => itens.filter((item) => item.id !== id))
+      if (removida && !removida.lida) {
+        setNotificacoesNaoLidas((valor) => Math.max(0, valor - 1))
+      }
     } catch {
       // Mantém o item se a exclusão falhar.
     }
@@ -512,8 +525,12 @@ export default function Shell({
         link: link || null,
       })
 
-      const pagina = await api.notificacoes.minhas({ limit: 500 })
+      const [pagina, contador] = await Promise.all([
+        api.notificacoes.minhas({ limit: 500 }),
+        api.notificacoes.contador(),
+      ])
       setNotificacoes(pagina.items)
+      setNotificacoesNaoLidas(contador.nao_lidas)
       setModalNotificacao(false)
       setNotificacoesAbertas(true)
     } catch (falha) {

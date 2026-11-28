@@ -61,6 +61,14 @@ def listar_notificacoes(
     return montar_pagina(items, total, skip, limit)
 
 
+def contar_nao_lidas(db: Session, usuario_id: int) -> int:
+    return (
+        db.query(Notificacao)
+        .filter(Notificacao.usuario_id == usuario_id, Notificacao.lida.is_(False))
+        .count()
+    )
+
+
 def criar_notificacao(db: Session, dados: NotificacaoCreate) -> Notificacao:
     """Cria uma notificação para um usuário específico.
 
