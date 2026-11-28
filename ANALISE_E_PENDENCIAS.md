@@ -1,98 +1,56 @@
 # Análise e pendências — Sistema Focus
 
-Data da auditoria: 2026-11-28
-Estado: **todas as correções de código possíveis foram aplicadas**. O que resta depende de ambiente, credenciais ou decisão sua, e está concentrado na seção 1.
+Data: 2026-11-28
 
-Commits desta rodada:
-
-- `bdb96bf` — correção dos erros de lógica auditados no backend e no frontend.
-- `1c10ecd` — eliminação dos limites parciais em notificações e biblioteca.
-- Commit deste documento — atualização do estado final e do passo a passo do banco.
-
-Validações executadas após as correções:
-
-- `python -m pytest -q` → **40 passed, 2 warnings** (avisos de dependências, não do projeto).
-- `npm --prefix client run build` → OK.
-- `npm --prefix client run lint` → OK.
-- `git diff --check` → limpo.
+Estado atual: **código e ambiente local configurados**. Não há mais erro de banco nem pendência de código desta auditoria. Restam decisões/usos que dependem de você: definir um administrador, validar a interface e ajustar produção se for publicar.
 
 ---
 
-# 1. O que só você pode fazer
+# 1. Estado confirmado
 
-Não há mais pendência de código nesta auditoria. Os itens abaixo dependem de senha real, acesso ao serviço do PostgreSQL ou decisão de deploy; por isso ficaram registrados aqui.
+## 1.1 Código
 
-## 1.1 Criar o `.env` real e corrigir a senha do PostgreSQL
+Correções auditadas já commitadas:
 
-O repositório **não tem `.env`**. Existe apenas `.env.example`, que foi corrigido e continua versionado como modelo. O `app/core/config.py:17-22` carrega `.env`; sem ele, a API usa o default `postgresql://postgres:postgres@localhost:5432/sistema_focus_db`, e o PostgreSQL local recusa a senha `postgres`:
+- `bdb96bf` — erros de lógica no backend e no frontend.
+- `1c10ecd` — contadores de notificações e estatísticas da biblioteca passaram a vir do backend.
+- `275bc2a`, `f650fb2`, `f3f324c` — documentação do diagnóstico, da correção do comando `psql` e da recuperação do banco legado.
+- Commit deste documento — reescrita do estado final.
 
-```text
-FATAL: password authentication failed for user "postgres"
-```
+Validações executadas nesta data:
 
-Execute na raiz do projeto:
+| Verificação | Resultado |
+| --- | --- |
+| `python -m pytest -q` | **40 passed, 2 warnings** (avisos de dependências, não do projeto) |
+| `npm --prefix client run build` | OK |
+| `npm --prefix client run lint` | OK |
+| `git diff --check` | limpo |
+| `GET /health` via `TestClient` | `200 {"status":"ok","ambiente":"development","versao":"1.0.0","banco":"ok"}` |
 
-```bash
-cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus"
+Os 2 warnings são de `anyio`/`starlette` com versões novas de pytest/httpx; não indicam falha da aplicação.
 
-# Se você já tiver um .env com dados próprios, faça backup antes: cp sobrescreve.
-cp .env.example .env
+## 1.2 Ambiente local
 
-SENHA_DB=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
-CHAVE_JWT=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
+Confirmado:
 
-# Para o caso de você ter aberto um terminal novo entre uma etapa e outra.
-: "${SENHA_DB:?Rode a linha 41 antes deste bloco}"
-: "${CHAVE_JWT:?Rode a linha 42 antes deste bloco}"
+- `.env` existe, está preenchido e é **ignorado** pelo Git (`.gitignore:14`).
+- `DATABASE_URL` aponta para `postgresql://postgres:***@localhost:5432/sistema_focus_db` com senha real.
+- `SECRET_KEY` não é mais placeholder; tem 64 caracteres.
+- `AUTO_CREATE_TABLES=false`.
+- Role `postgres` teve a senha redefinida com sucesso (`ALTER ROLE`).
+- PostgreSQL local responde `SELECT 1 = 1`.
+- Banco tem **16 tabelas**.
+- `usuarios.token_version` existe.
+- `alembic_version` contém apenas a revisão atual: `['c7a9f2e4b1d3']`. Isso é correto: a tabela guarda o head, não o histórico completo.
+- `app/main.py:127-150` responde `/health` com `"banco": "ok"`.
 
-# Correção: o `-c` do psql NÃO interpola variáveis `:'senha'`; o servidor recebe
-# o dois-pontos literal e responde "syntax error at or near :".
-# A senha gerada por token_urlsafe só tem letras, números, "-" e "_", então pode
-# entrar direto nas aspas simples da SQL sem risco de quebrar a consulta.
-sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '${SENHA_DB}';"
-
-python - "$SENHA_DB" "$CHAVE_JWT" <<'PY'
-from pathlib import Path
-from sqlalchemy.engine import make_url
-import sys
-
-senha_db, chave_jwt = sys.argv[1], sys.argv[2]
-arquivo = Path('.env')
-linhas = arquivo.read_text(encoding='utf-8').splitlines()
-
-for i, linha in enumerate(linhas):
-    if linha.startswith('DATABASE_URL='):
-        valor = linha.split('=', 1)[1].strip().strip('"\'')
-        linhas[i] = (
-            'DATABASE_URL='
-            + make_url(valor).set(password=senha_db).render_as_string(hide_password=False)
-        )
-    elif linha.startswith('SECRET_KEY='):
-        linhas[i] = f'SECRET_KEY={chave_jwt}'
-    elif linha.startswith('FIRST_ADMIN_EMAIL='):
-        linhas[i] = 'FIRST_ADMIN_EMAIL=admin@focus.com'
-    elif linha.startswith('FIRST_ADMIN_PASSWORD='):
-        linhas[i] = 'FIRST_ADMIN_PASSWORD=Admin123'
-
-arquivo.write_text('\n'.join(linhas) + '\n', encoding='utf-8')
-PY
-
-unset SENHA_DB CHAVE_JWT
-```
-
-Explicação:
-
-1. `cp .env.example .env` cria o arquivo realmente lido pela aplicação.
-2. `SENHA_DB` e `CHAVE_JWT` são geradas no terminal e não aparecem na tela. As duas linhas `: "${VAR:?...}"` só conferem se elas ainda existem; se você abriu outro terminal, pare com erro dizendo para rodar as linhas 41 e 42 de novo.
-3. `ALTER USER` redefine a senha do role `postgres` no PostgreSQL local. Digite sua senha do sistema quando o `sudo` pedir. A forma com `psql -v senha=... -c "... :'senha'"` estava errada: `-c` envia a string direto ao servidor e não processa variáveis do `psql`, por isso apareceu `syntax error at or near ":"`. A versão corrigida usa `${SENHA_DB}` do próprio shell dentro da SQL.
-4. O bloco Python atualiza `DATABASE_URL`, `SECRET_KEY` e as credenciais iniciais de admin no `.env`.
-5. `unset` remove as variáveis da sessão.
-
-Se, ao colar o bloco Python, o terminal mostrar linhas estranhas como `PYquivo.write_text...`, isso é artefato de eco/quebra de linha do terminal; o que importa é conferir o resultado sem imprimir os segredos:
+Comandos de conferência sem expor segredos:
 
 ```bash
 python - <<'PY'
 from pathlib import Path
+from sqlalchemy import inspect, text
+from app.database import engine
 
 dados = {
     linha.split('=', 1)[0]: linha.split('=', 1)[1]
@@ -102,238 +60,260 @@ dados = {
 print('DATABASE_URL senha preenchida:', 'postgres:@' not in dados.get('DATABASE_URL', ''))
 print('SECRET_KEY placeholder:', dados.get('SECRET_KEY') == 'troque-esta-chave-em-producao')
 print('SECRET_KEY tamanho:', len(dados.get('SECRET_KEY', '')))
-PY
-```
-
-Resultado esperado: `True`, `False`, `64`.
-
-Se o banco `sistema_focus_db` não existir:
-
-```bash
-sudo -u postgres createdb sistema_focus_db
-```
-
-Se o serviço estiver parado:
-
-```bash
-sudo systemctl start postgresql
-```
-
-## 1.2 Aplicar as migrações no banco real
-
-Em um banco **totalmente vazio**, bastaria:
-
-```bash
-alembic upgrade head
-```
-
-No banco real deste projeto, porém, já existiam 9 tabelas antigas (`arquivos`, `items_backlog`, `links`, `mensalidades_clientes`, `participantes_reuniao`, `reunioes`, `setores`, `tarefas_pessoais`, `usuarios`) com dados, mas a tabela `alembic_version` não existia. Rodar `alembic upgrade head` direto gerou:
-
-```text
-psycopg2.errors.DuplicateTable: relation "mensalidades_clientes" already exists
-```
-
-Isso aconteceu porque o Alembic achou que precisava executar a migration inicial do zero. **Não apague as tabelas nem o banco**: há dados nele. Para reconciliar sem perder nada:
-
-```bash
-# 1) Cria somente as tabelas que faltam (categorias, pastas, chatbots,
-#    notebooks, notificacoes e chat_mensagens). create_all é idempotente:
-#    não apaga nem altera tabelas que já existem.
-python -c 'from app.database import init_db; init_db()'
-
-# 2) Marca a estrutura antiga como já correspondente à migration inicial.
-alembic stamp 42f6057dee67
-
-# 3) Aplica a única migration que ainda faltava: token_version em usuarios.
-alembic upgrade head
-```
-
-Saída esperada das etapas 2 e 3:
-
-```text
-INFO  [alembic.runtime.migration] Running stamp_revision  -> 42f6057dee67
-INFO  [alembic.runtime.migration] Running upgrade 42f6057dee67 -> c7a9f2e4b1d3, adiciona token_version em usuarios
-```
-
-A revisão `c7a9f2e4b1d3` cria `usuarios.token_version`, marca as linhas antigas com `1` para invalidar JWTs emitidos antes da migração e mantém o padrão `0` para novos registros.
-
-Validação:
-
-```bash
-python - <<'PY'
-from sqlalchemy import inspect, text
-from app.database import engine
 
 with engine.connect() as conn:
     print('SELECT 1:', conn.execute(text('select 1')).scalar())
-    colunas = [c['name'] for c in inspect(conn).get_columns('usuarios')]
-    print('token_version:', 'token_version' in colunas)
-    versoes = conn.execute(text('select version_num from alembic_version')).scalars().all()
-    print('alembic:', versoes)
+    print('tabelas:', len(inspect(conn).get_table_names()))
+    print('token_version:', 'token_version' in [c['name'] for c in inspect(conn).get_columns('usuarios')])
+    print('alembic:', [r[0] for r in conn.execute(text('select version_num from alembic_version'))])
 PY
 ```
 
-Resultado esperado:
+Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['c7a9f2e4b1d3']`.
 
-```text
-SELECT 1: 1
-token_version: True
-alembic: ['c7a9f2e4b1d3']
-```
+---
 
-O `alembic_version` guarda apenas a revisão atual (head), não o histórico inteiro; por isso `['c7a9f2e4b1d3']` é o estado correto.
+# 2. O que falta fazer
 
-## 1.3 Validar a API no navegador
+## 2.1 Escolher um administrador — decisão necessária
 
-Com o banco correto:
+O banco real **não tem nenhum usuário `ADMIN`**. Tem 2 usuários `MEMBRO`:
+
+- `lucas@example.com`
+- `lucas2@example.com`
+
+O bootstrap automático **não vai criar** `admin@focus.com`, porque `app/services/auth_service.py:144-146` só cria o administrador quando a tabela `usuarios` está completamente vazia. Como já existem usuários, nada é alterado no startup.
+
+Escolha uma das contas para promover. Exemplo com `lucas@example.com`:
 
 ```bash
+sudo -u postgres psql -d sistema_focus_db -c "UPDATE usuarios SET perfil = 'ADMIN', token_version = token_version + 1 WHERE email = 'lucas@example.com';"
+```
+
+Se preferir a outra:
+
+```bash
+sudo -u postgres psql -d sistema_focus_db -c "UPDATE usuarios SET perfil = 'ADMIN', token_version = token_version + 1 WHERE email = 'lucas2@example.com';"
+```
+
+`token_version = token_version + 1` revoga JWTs antigos daquela conta, evitando que uma sessão com perfil `MEMBRO` continue ativa como `ADMIN`.
+
+Confirmar:
+
+```bash
+sudo -u postgres psql -d sistema_focus_db -c "SELECT email, perfil FROM usuarios ORDER BY id;"
+```
+
+Se você esqueceu a senha da conta escolhida, redefina-a antes de seguir; não tente usar `admin@focus.com` / `Admin123`, pois esse usuário não existe no banco atual.
+
+## 2.2 Subir a aplicação e validar no navegador
+
+Terminal 1:
+
+```bash
+cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus"
 uvicorn app.main:app --reload
-cd client && npm run dev
+```
+
+Terminal 2:
+
+```bash
+cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus/client"
+npm run dev
 ```
 
 Depois:
 
 1. Abrir `http://localhost:5173`.
-2. Fazer login com `admin@focus.com` / `Admin123` se o banco estava vazio e o bootstrap criou o admin.
-3. Cadastrar um usuário de teste pela tela.
-4. Confirmar que `/health` responde 200 com `"banco": "ok"`.
-5. Confirmar que o sino de notificações e a biblioteca mostram números coerentes.
+2. Fazer login com a conta promovida a `ADMIN`.
+3. Confirmar que a dashboard carrega sem erro.
+4. Confirmar que o sino de notificações mostra o número real de não lidas.
+5. Abrir a biblioteca e conferir contagens/tamanho total.
+6. Confirmar que `http://localhost:8000/health` responde `"banco": "ok"`.
+7. Testar criação de notificação e upload de arquivo pequeno.
+8. Trocar a senha da conta admin após o primeiro login.
 
-Conta de teste usada na auditoria anterior em SQLite temporário: `teste@focus.com` / `Teste123!`. Ela não existe no PostgreSQL real.
+Conta SQLite temporária usada na auditoria: `teste@focus.com` / `Teste123!`. Ela não existe no PostgreSQL real.
 
-## 1.4 Decidir entre PostgreSQL local e Docker Compose
+## 2.3 Decisão: local ou Docker
 
-Modo local (systemd): use o item 1.1. A URL usa `localhost`.
+O ambiente local já está funcionando com `localhost`; não é preciso usar Docker.
 
-Modo Compose:
+Se optar por Docker Compose:
 
 ```bash
 docker compose up -d --build
 docker compose exec api alembic upgrade head
 ```
 
-Nesse modo o host no container é `db`, não `localhost`. O Compose já cria o banco com a senha `postgres`, mas você ainda deve trocar `SECRET_KEY` e as credenciais de admin no `.env`. Na máquina da auditoria o comando `docker compose` não estava disponível; se o seu Docker for antigo, use `docker-compose`.
+Atenção:
 
-## 1.5 Configuração de produção
+- Dentro do Compose o host do banco é `db`, não `localhost`.
+- O Compose cria o banco com senha `postgres`; se você quiser reaproveitar a senha real gerada, precisa alterar `POSTGRES_PASSWORD` no Compose.
+- Troque `SECRET_KEY` e as credenciais de admin no `.env`.
+- Na máquina da auditoria, `docker compose` não estava disponível; se o Docker for antigo, use `docker-compose`.
 
-Se for publicar, ajuste no `.env` (valores reais, nunca versionados):
+## 2.4 Produção — somente se for publicar
+
+Ajustar no `.env` de produção, nunca versionado:
 
 - `ENVIRONMENT=production`.
-- `SECRET_KEY` com a chave gerada no item 1.1.
-- `AUTO_CREATE_TABLES=false` — já é o padrão do exemplo.
+- `SECRET_KEY` real e longa.
+- `AUTO_CREATE_TABLES=false` — padrão do exemplo.
 - `CORS_ORIGINS` com os domínios reais do frontend.
-- `FIRST_ADMIN_EMAIL` e `FIRST_ADMIN_PASSWORD` antes do primeiro start em banco vazio; depois de criado o admin, valores antigos não recriam nem alteram o usuário.
 - `DATABASE_URL` apontando para o banco de produção, com senha forte.
+- `FIRST_ADMIN_EMAIL` e `FIRST_ADMIN_PASSWORD` definidos **antes** do primeiro start em banco vazio; depois que qualquer usuário existe, o bootstrap não cria nem altera admin.
+- HTTPS e firewall do banco configurados fora da aplicação.
 
-`app/core/config.py:53-78` rejeita `SECRET_KEY` placeholder/curta e `AUTO_CREATE_TABLES=true` em produção.
+`app/core/config.py` rejeita `SECRET_KEY` placeholder/curta e `AUTO_CREATE_TABLES=true` em produção.
+
+## 2.5 Limpeza opcional
+
+`git status --short` mostra `.vscode/` como untracked. Decide se quer versionar, ignorar ou apagar; isso não afeta a API.
 
 ---
 
-# 2. Correções aplicadas no código
+# 3. Correções já aplicadas
 
-## 2.1 Backend — itens B1 a B11
+## 3.1 Backend
 
-| ID | Item | Correção aplicada |
+| ID | Problema | Correção |
 | --- | --- | --- |
-| B1 | Tokens antigos continuavam válidos após a migration | `c7a9f2e4b1d3` agora faz `UPDATE usuarios SET token_version = 1` para linhas existentes. |
-| B2 | PATCH podia mudar `ativo` sem revogar tokens | `ativo` removido de `UsuarioUpdate`; ativação passa apenas pelos endpoints `/desativar` e `/ativar`. |
-| B3 | Histórico de chatbot vazava entre usuários | Rota passa o usuário autenticado; membros filtram por `usuario_id`, admins veem tudo. |
-| B4 | `PartialUpdate` aceitava `null` em campo obrigatório | Validador percorre todos os campos enviados e rejeita `None` fora de `campos_limpaveis`. |
-| B5 | `datetime` naive/aware em reuniões | Normalização para UTC em schemas, serviços, filtros e checagem de conflito. |
-| B6 | Troca de senha aceitava senha fraca | Validador único de senha forte compartilhado por cadastro e troca. |
-| B7 | Metadados de arquivo podiam ser falsos | Serviço exige arquivo dentro de `UPLOAD_DIR`, valida extensão e deriva MIME/tamanho do disco; resposta devolve só o nome do arquivo. |
-| B8 | Pastas podiam formar ciclo indireto | `atualizar_pasta` percorre ancestrais e rejeita ciclo com 400. |
-| B9 | Admin podia se desativar pelo endpoint POST | Proteção centralizada em `desativar_usuario`. |
-| B10 | `.env.example` com e-mail inválido | `admin@focus.local` trocado por `admin@focus.com`. |
-| B11 | Placeholder antigo de `SECRET_KEY` passava em produção | Placeholder trocado no exemplo e valor antigo adicionado à blacklist de produção. |
+| B1 | Tokens antigos continuavam válidos | `c7a9f2e4b1d3` marca `token_version = 1` para linhas existentes. |
+| B2 | `PATCH` podia mudar `ativo` sem revogar tokens | `ativo` removido de `UsuarioUpdate`; uso restrito a `/desativar` e `/ativar`. |
+| B3 | Histórico de chatbot vazava entre usuários | Membros filtram por `usuario_id`; resposta inclui `usuario_nome`. |
+| B4 | `PartialUpdate` aceitava `null` indevido | Todos os campos enviados são validados; `None` só é permitido em campos limpáveis. |
+| B5 | Reuniões misturavam datas naive/aware | Normalização para UTC em schemas, serviços, filtros e checagem de conflito. |
+| B6 | Troca de senha aceitava senha fraca | Validador compartilhado com cadastro. |
+| B7 | Arquivo podia mentir metadados | MIME/tamanho derivados do disco; extensão validada; caminho absoluto não vazado. |
+| B8 | Pastas podiam formar ciclo | `atualizar_pasta` percorre ancestrais e rejeita ciclo. |
+| B9 | Admin podia se desativar | Proteção centralizada em `desativar_usuario`. |
+| B10 | `.env.example` com e-mail inválido | `admin@focus.local` → `admin@focus.com`. |
+| B11 | Placeholder antigo de `SECRET_KEY` passava em produção | Placeholder trocado e antigo valor colocado na blacklist. |
 
-Correções adicionais de backend no commit `1c10ecd`:
+Adicionais:
 
-- `GET /api/notificacoes/contador` devolve a contagem real de não lidas.
-- `GET /api/arquivos/estatisticas` devolve total, tamanho e contagens por categoria/pasta direto do banco.
-- `GET /api/tarefas-pessoais/` aceita `data_limite_inicio` e `data_limite_fim`.
-- `GET /api/notificacoes/minhas` e `GET /api/arquivos/` mantêm limite máximo de 500 por página.
+- `GET /api/notificacoes/contador` — contagem real de não lidas.
+- `GET /api/arquivos/estatisticas` — total, tamanho e contagens por categoria/pasta.
+- `GET /api/tarefas-pessoais/` — aceita `data_limite_inicio` e `data_limite_fim`.
+- Limite máximo de paginação mantido em 500; os agregados não dependem mais de paginar tudo.
 
-## 2.2 Frontend — itens F1 a F19
+## 3.2 Frontend
 
-| ID | Item | Correção aplicada |
+| ID | Problema | Correção |
 | --- | --- | --- |
-| F1 | Histórico de chat atribuía mensagens alheias ao usuário | API envia `usuario_nome`; UI mostra “Você” apenas para o autor real. |
-| F2 | Troca de senha mantinha sessão inválida | Shell avisa e chama logout após a alteração. |
-| F3 | `datetime-local` enviado sem fuso | Datas convertidas para ISO UTC antes de criar/editar reunião, tarefa e mensalidade. |
-| F4 | Busca chamava API com 1 caractere | Mínimo de 2 caracteres no cliente e `maxLength=100`. |
-| F5 | Refresh token era ignorado no startup | `App.tsx` renova access token quando só o refresh existe. |
-| F6 | Backlog permitia mover status sem permissão | Drag/drop, edição e select bloqueados quando `podeGerenciar` é falso. |
-| F7 | Chatbot `OFFLINE` aceitava envio na UI | Composer desabilitado com aviso. |
-| F8 | Race ao trocar chatbot durante envio | `useRef` guarda o destino; mensagens só são aplicadas se o bot atual for o mesmo. |
-| F9 | Status `EM_ANDAMENTO` era perdido | Ciclo explícito `PENDENTE → EM_ANDAMENTO → CONCLUIDA → PENDENTE` no Dashboard e Agenda. |
-| F10 | Busca global não navegava para todos os tipos | Todos os tipos retornados são mapeados para uma seção existente. |
-| F11 | “Atualizar painel” não recarregava o dashboard | Dashboard remontado por `key` incrementado. |
-| F12 | Atalho `Ctrl+K` era anunciado mas inexistente | Atalho Ctrl/Cmd+K com foco no input de busca. |
-| F13 | Badge de notificações contava só 10 itens | Frontend usa `/notificacoes/contador`. |
-| F14 | Alternar login/registro mantinha e-mail | `alternarModo()` limpa nome, e-mail e senha. |
-| F15 | Limites de notificação divergentes do backend | Título 150, mensagem 500, link 255 e mínimo 2 caracteres sincronizados. |
-| F16 | Formulários sem limites no cliente | `minLength`, `maxLength` e `required` adicionados conforme schemas. |
-| F17 | Painel “Equipe” mostrava setores como pessoas | Avatares de usuários ativos carregados da API, com fallback textual honesto. |
-| F18 | Biblioteca contava só até 200/5000 arquivos | Frontend usa `/arquivos/estatisticas`. |
-| F19 | Agenda filtrava tarefas depois de limitar a 200 | Filtro de intervalo enviado ao backend; filtro local prejudicial removido. |
+| F1 | Chat atribuía mensagens alheias ao usuário | “Você” só aparece para o autor real. |
+| F2 | Troca de senha mantinha sessão inválida | Aviso + logout. |
+| F3 | `datetime-local` sem fuso | ISO UTC antes de enviar. |
+| F4 | Busca chamava API com 1 caractere | Mínimo 2 e `maxLength=100`. |
+| F5 | Refresh token ignorado no startup | `App.tsx` renova access token. |
+| F6 | Backlog permitia ação sem permissão | Ações bloqueadas quando `podeGerenciar` é falso. |
+| F7 | Chatbot `OFFLINE` aceitava envio | Composer desabilitado. |
+| F8 | Race ao trocar chatbot | `useRef` impede mensagens de bot antigo. |
+| F9 | Status `EM_ANDAMENTO` perdido | Ciclo explícito no Dashboard e Agenda. |
+| F10 | Busca global não navegava para todos os tipos | Todos os tipos mapeados para seções reais. |
+| F11 | “Atualizar painel” não recarregava | Dashboard remontado por `key`. |
+| F12 | `Ctrl+K` anunciado mas inexistente | Atalho implementado. |
+| F13 | Badge contava só a página atual | Usa `/notificacoes/contador`. |
+| F14 | Login/registro mantinha e-mail | `alternarModo()` limpa os campos. |
+| F15 | Limites de notificação divergentes | 150/500/255 e mínimo 2 sincronizados. |
+| F16 | Formulários sem limites | `minLength`, `maxLength`, `required`. |
+| F17 | Equipe mostrava setores como pessoas | Avatares de usuários ativos da API. |
+| F18 | Biblioteca contava até 200/5000 | Usa `/arquivos/estatisticas`. |
+| F19 | Agenda filtrava após limitar a 200 | Filtro enviado ao backend. |
 
-## 2.3 Testes adicionados
+## 3.3 Testes
 
 `app/tests/test_correcoes_logica.py` cobre:
 
-- rejeição de `null` em campo não limpável;
+- `null` em campo não limpável;
 - senha forte na troca;
-- isolamento do histórico de chatbot e presença de `usuario_nome`;
-- PATCH de usuário sem `ativo` e proteção contra auto-desativação;
+- isolamento do histórico de chatbot e `usuario_nome`;
+- PATCH sem `ativo` e auto-desativação;
 - reunião com início sem fuso e fim com fuso.
 
 ---
 
-# 3. Erro do banco — diagnóstico final
+# 4. Histórico do erro do banco
 
-Sintoma:
+## 4.1 Falha original
 
 ```text
-sqlalchemy.exc.OperationalError:
 FATAL: password authentication failed for user "postgres"
 ```
 
-Causa:
+Causa: não existia `.env`; o default era `postgresql://postgres:postgres@localhost:5432/sistema_focus_db`; o PostgreSQL local recusava `postgres` como senha. O `docker-compose.yml` usa host `db`, que só existe dentro do Compose.
 
-- não existe `.env`;
-- `Settings` usa o default `postgresql://postgres:postgres@localhost:5432/sistema_focus_db`;
-- o PostgreSQL local não aceita `postgres` como senha do role;
-- `docker-compose.yml` usa host `db`, que só existe dentro do Compose;
-- `create_all()` não cria nem altera `token_version`, por isso `alembic upgrade head` é necessário.
+Correção executada:
 
-Por que a API sobe mesmo assim:
+- `.env` criado a partir de `.env.example`.
+- Senha do role `postgres` redefinida.
+- `DATABASE_URL` e `SECRET_KEY` preenchidas com valores gerados localmente.
+- Variáveis temporárias removidas do shell.
 
-- `AUTO_CREATE_TABLES` default é `false`, então nada conecta no startup;
-- `FIRST_ADMIN_EMAIL`/`FIRST_ADMIN_PASSWORD` default são vazios, então o bootstrap retorna cedo;
-- a primeira rota que consulta o banco devolve `500 "Erro interno ao acessar o banco de dados"`.
+Erro encontrado no meio do processo:
 
-Solução: itens 1.1 e 1.2 deste documento. Depois disso, o erro desaparece.
+```text
+ERROR: syntax error at or near ":"
+LINE 1: ALTER USER postgres WITH PASSWORD :'senha';
+```
+
+Motivo: o `-c` do `psql` envia a SQL direto ao servidor e **não interpola** variáveis do `psql` como `:'senha'`. Comando correto:
+
+```bash
+sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '${SENHA_DB}';"
+```
+
+## 4.2 Migration em banco legado
+
+O banco real já tinha 9 tabelas com dados, mas sem `alembic_version`. `alembic upgrade head` direto falhou:
+
+```text
+psycopg2.errors.DuplicateTable: relation "mensalidades_clientes" already exists
+```
+
+Procedimento executado, **sem apagar dados**:
+
+```bash
+python -c 'from app.database import init_db; init_db()'
+alembic stamp 42f6057dee67
+alembic upgrade head
+```
+
+- `init_db()` criou somente as 6 tabelas faltantes: `categorias`, `pastas`, `chatbots`, `notebooks`, `notificacoes`, `chat_mensagens`.
+- `stamp` marcou a estrutura antiga como equivalente à migration inicial.
+- `upgrade head` adicionou `token_version` e invalidou JWTs antigos.
+
+Resultado: 16 tabelas, `token_version: True`, `alembic: ['c7a9f2e4b1d3']`, `/health` com `"banco": "ok"`.
 
 ---
 
-# 4. Checklist final
+# 5. Checklist final
 
-- [ ] `.env` criado e **não versionado**.
-- [ ] `DATABASE_URL` com a senha real do PostgreSQL local ou host `db` no Compose.
-- [ ] `SECRET_KEY` real gerada, não placeholder.
-- [ ] `SELECT 1` OK.
-- [ ] `usuarios.token_version` existe.
-- [ ] `alembic_version` contém `c7a9f2e4b1d3`.
-- [ ] `/health` com `"banco": "ok"`.
-- [ ] Login e cadastro funcionando pela interface.
-- [ ] Badge de notificações e contagens da biblioteca coerentes.
-- [ ] `python -m pytest -q` → 40 passed.
-- [ ] `npm --prefix client run build` e `npm --prefix client run lint` → OK.
+## Concluído
+
+- [x] `.env` criado, preenchido e ignorado pelo Git.
+- [x] Senha real do PostgreSQL aplicada.
+- [x] `SECRET_KEY` real gerada.
+- [x] `SELECT 1` OK.
+- [x] 16 tabelas presentes.
+- [x] `usuarios.token_version` existe.
+- [x] `alembic_version = ['c7a9f2e4b1d3']`.
+- [x] `/health` responde 200 com `"banco": "ok"`.
+- [x] 40 testes backend passando.
+- [x] Build e lint do frontend passando.
+
+## Pendente
+
+- [ ] Escolher qual dos 2 usuários vira `ADMIN`.
+- [ ] Subir `uvicorn` e `npm run dev`.
+- [ ] Fazer login no navegador com a conta promovida.
+- [ ] Validar sino de notificações e biblioteca.
+- [ ] Trocar a senha da conta admin.
+- [ ] Ajustar `.env` de produção, se for publicar.
 
 ---
 
-# 5. Observação
+# 6. Observação
 
-As pendências antigas foram resolvidas em `bdb96bf` e `1c10ecd`. A única coisa que ainda bloqueia o uso real do sistema é a configuração de ambiente descrita no item 1. Não é necessário pedir nova análise de código para seguir: basta executar os passos que dependem da sua senha e do seu terminal.
+Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19 e os ajustes de contadores estão resolvidos. O único bloqueio funcional restante é **não haver administrador** no banco real; a decisão de qual conta promover é sua porque depende de qual e-mail você quer usar. Depois disso, basta validar a interface.
