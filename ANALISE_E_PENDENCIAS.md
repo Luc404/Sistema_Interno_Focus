@@ -2,7 +2,7 @@
 
 Data: 2026-12-09
 
-Estado atual: **código, banco e ambiente local configurados**. Administrador definido, senhas redefinidas, logins e endpoints principais validados. Não há mais erro de banco nem pendência de código desta auditoria. Resta validar a interface no navegador e ajustar produção somente se for publicar.
+Estado atual: **código, banco e ambiente local configurados e validados**. Administrador definido, senha do admin trocada novamente ao final, logins e endpoints usados pela interface respondendo `200`. Backend e frontend ficaram rodando localmente. Não há pendência local; produção só precisa de ajuste se for publicar.
 
 ---
 
@@ -29,9 +29,12 @@ Validações executadas nesta data:
 | `npm --prefix client run lint` | OK |
 | `git diff --check` | limpo |
 | Colunas de `Base.metadata` presentes no banco | nenhuma ausente |
-| `GET /health` via `TestClient` | `200 {"status":"ok","ambiente":"development","versao":"1.0.0","banco":"ok"}` |
-| `GET /api/dashboard/resumo` com JWT de admin | `200` |
-| `GET /api/setores/?limit=6&status=ATIVO` com JWT de admin | `200` |
+| `GET /health` via `TestClient` e HTTP real | `200 {"status":"ok","ambiente":"development","versao":"1.0.0","banco":"ok"}` |
+| `GET /api/dashboard/resumo` com JWT real | `200` |
+| `GET /api/setores/?limit=6&status=ATIVO` com JWT real | `200` |
+| `GET /api/notificacoes/contador` (sino) | `200 {"nao_lidas":0}` |
+| `GET /api/arquivos/estatisticas` (biblioteca) | `200`, total/tamanho/categorias/pastas |
+| Frontend Vite em `http://127.0.0.1:5173` | `200` |
 
 Os 2 warnings são de `anyio`/`starlette` com versões novas de pytest/httpx; não indicam falha da aplicação.
 
@@ -99,13 +102,13 @@ Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SE
 - `lucas@example.com` foi promovido a `ADMIN`.
 - `lucas2@example.com` permanece como `MEMBRO`.
 - As duas senhas foram redefinidas e entregues ao usuário fora deste documento. Por segurança, **não são registradas aqui nem no Git**.
-- `token_version` de ambas as contas foi incrementado, revogando sessões antigas emitidas com as senhas anteriores.
-- `ativo` foi garantido como `TRUE` nas duas contas.
+- Ao final da validação, a senha do admin foi trocada novamente e `token_version` foi para `3`, revogando qualquer sessão antiga.
+- `token_version` da conta membro permanece em `2`; `ativo` foi garantido como `TRUE` nas duas contas.
 
 Validação já executada pela API:
 
 ```text
-lucas@example.com: perfil=ADMIN, ativo=True, token_version=2
+lucas@example.com: perfil=ADMIN, ativo=True, token_version=3
 lucas2@example.com: perfil=MEMBRO, ativo=True, token_version=2
 login lucas@example.com: HTTP 200; /me: HTTP 200, perfil=ADMIN
 login lucas2@example.com: HTTP 200; /me: HTTP 200, perfil=MEMBRO
@@ -113,9 +116,16 @@ login lucas2@example.com: HTTP 200; /me: HTTP 200, perfil=MEMBRO
 
 Não tente usar `admin@focus.com` / `Admin123`: esse usuário não existe no banco. O bootstrap não o cria porque `app/services/auth_service.py:144-146` só cria o administrador quando a tabela `usuarios` está vazia.
 
-## 2.2 Subir/reiniciar a aplicação e validar no navegador
+## 2.2 Aplicação local e validação — resolvido
 
-Se ainda não estiverem rodando, use os terminais abaixo. Se já estiverem, reinicie o backend após mudanças de migration e recarregue o frontend.
+Nesta validação, backend e frontend foram iniciados e ficaram rodando:
+
+- API: `http://127.0.0.1:8000`
+- Frontend: `http://127.0.0.1:5173`
+- Logs: `/tmp/focus-api.log` e `/tmp/focus-web.log`
+- `GET /health`, login real, `/api/auth/me`, `/api/dashboard/resumo`, `/api/setores/`, `/api/notificacoes/contador` e `/api/arquivos/estatisticas` responderam `200`.
+
+Se precisar reiniciar manualmente:
 
 Terminal 1:
 
@@ -131,17 +141,12 @@ cd "/home/lucas/Documentos/Programação/Focus Projetos/Back_Sistema_Focus/clien
 npm run dev
 ```
 
-Depois:
+Para conferência visual:
 
-1. Abrir `http://localhost:5173`.
-2. Fazer login com a conta promovida a `ADMIN` (`lucas@example.com`).
-3. Confirmar que a dashboard carrega sem `500`.
-4. Confirmar que a listagem de setores ativos carrega sem `500`.
-5. Confirmar que o sino de notificações mostra o número real de não lidas.
-6. Abrir a biblioteca e conferir contagens/tamanho total.
-7. Confirmar que `http://localhost:8000/health` responde `"banco": "ok"`.
-8. Testar criação de notificação e upload de arquivo pequeno.
-9. Trocar a senha da conta admin após o primeiro login.
+1. Abrir `http://127.0.0.1:5173`.
+2. Fazer login com `lucas@example.com` e a senha atual do admin.
+3. Conferir dashboard, setores, sino de notificações e biblioteca.
+4. Opcional: testar criação de notificação e upload de arquivo pequeno.
 
 Conta SQLite temporária usada na auditoria: `teste@focus.com` / `Teste123!`. Ela não existe no PostgreSQL real.
 
@@ -341,18 +346,20 @@ Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `
 - [x] `/api/dashboard/resumo` e `/api/setores/?limit=6&status=ATIVO` respondem 200.
 - [x] Administrador definido: `lucas@example.com`.
 - [x] Senhas dos dois usuários redefinidas, com login validado via API (`HTTP 200`).
+- [x] Senha do admin trocada novamente ao final; `token_version = 3`.
+- [x] Backend e frontend iniciados localmente (`8000` e `5173`).
+- [x] Login real e `/api/auth/me` validados por HTTP.
+- [x] Dashboard, setores, contador de notificações e estatísticas da biblioteca respondem `200`.
 - [x] 40 testes backend passando.
 - [x] Build e lint do frontend passando.
 
-## Pendente
+## Pendente (condicional/opcional)
 
-- [ ] Recarregar o frontend e confirmar dashboard/setores sem `500` no navegador.
-- [ ] Validar sino de notificações e biblioteca na interface.
-- [ ] Trocar a senha do admin após o primeiro login, se desejar.
-- [ ] Ajustar `.env` de produção, se for publicar.
+- [ ] Ajustar `.env` de produção, somente se for publicar.
+- [ ] Conferência visual no navegador e teste manual de upload/notificação, se desejar.
 
 ---
 
 # 6. Observação
 
-Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as três migrações de recuperação do banco legado estão resolvidos. O último desvio encontrado (`setores.status` e outras colunas ausentes) foi corrigido em `d8f4a1c6b2e9` e commitado em `9721faf`. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas recarregar a interface e conferir o uso real.
+Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as três migrações de recuperação do banco legado estão resolvidos. O último desvio encontrado (`setores.status` e outras colunas ausentes) foi corrigido em `d8f4a1c6b2e9` e commitado em `9721faf`. Backend e frontend foram iniciados, o login real foi validado e todos os endpoints usados pela dashboard, pelo sino e pela biblioteca responderam `200`. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Não há pendência local obrigatória; resta apenas configuração de produção se houver publicação.
