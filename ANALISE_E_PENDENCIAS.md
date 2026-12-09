@@ -1,8 +1,8 @@
 # Análise e pendências — Sistema Focus
 
-Data: 2026-11-28
+Data: 2026-12-09
 
-Estado atual: **código e ambiente local configurados**. Não há mais erro de banco nem pendência de código desta auditoria. Restam decisões/usos que dependem de você: definir um administrador, validar a interface e ajustar produção se for publicar.
+Estado atual: **código, banco e ambiente local configurados**. Administrador definido, senhas redefinidas, logins e endpoints principais validados. Não há mais erro de banco nem pendência de código desta auditoria. Resta validar a interface no navegador e ajustar produção somente se for publicar.
 
 ---
 
@@ -15,7 +15,10 @@ Correções auditadas já commitadas:
 - `bdb96bf` — erros de lógica no backend e no frontend.
 - `1c10ecd` — contadores de notificações e estatísticas da biblioteca passaram a vir do backend.
 - `275bc2a`, `f650fb2`, `f3f324c` — documentação do diagnóstico, da correção do comando `psql` e da recuperação do banco legado.
-- Commit deste documento — reescrita do estado final.
+- `eada6d2` — documento atualizado com o estado real do ambiente e das contas.
+- `24ae2c0` — `senha_hash` ampliado para `VARCHAR(255)`; admin e senhas finalizados.
+- `9721faf` — colunas ausentes do banco legado; dashboard e setores voltaram a responder.
+- Commit deste documento — consolidação final do estado e das validações.
 
 Validações executadas nesta data:
 
@@ -25,7 +28,10 @@ Validações executadas nesta data:
 | `npm --prefix client run build` | OK |
 | `npm --prefix client run lint` | OK |
 | `git diff --check` | limpo |
+| Colunas de `Base.metadata` presentes no banco | nenhuma ausente |
 | `GET /health` via `TestClient` | `200 {"status":"ok","ambiente":"development","versao":"1.0.0","banco":"ok"}` |
+| `GET /api/dashboard/resumo` com JWT de admin | `200` |
+| `GET /api/setores/?limit=6&status=ATIVO` com JWT de admin | `200` |
 
 Os 2 warnings são de `anyio`/`starlette` com versões novas de pytest/httpx; não indicam falha da aplicação.
 
@@ -43,6 +49,8 @@ Confirmado:
 - `usuarios.token_version` existe.
 - `alembic_version` contém apenas a revisão atual: `['d8f4a1c6b2e9']`. Isso é correto: a tabela guarda o head, não o histórico completo.
 - `usuarios.senha_hash` foi ampliado para `VARCHAR(255)`, comportando hashes bcrypt de 60 caracteres.
+- Todas as colunas declaradas em `Base.metadata` existem nas 16 tabelas do banco.
+- `setores.status` foi adicionado com `ATIVO` para as linhas antigas.
 - `app/main.py:127-150` responde `/health` com `"banco": "ok"`.
 
 Comandos de conferência sem expor segredos:
@@ -51,7 +59,8 @@ Comandos de conferência sem expor segredos:
 python - <<'PY'
 from pathlib import Path
 from sqlalchemy import inspect, text
-from app.database import engine
+from app.database import Base, engine
+import app.model
 
 dados = {
     linha.split('=', 1)[0]: linha.split('=', 1)[1]
@@ -63,14 +72,23 @@ print('SECRET_KEY placeholder:', dados.get('SECRET_KEY') == 'troque-esta-chave-e
 print('SECRET_KEY tamanho:', len(dados.get('SECRET_KEY', '')))
 
 with engine.connect() as conn:
+    inspetor = inspect(conn)
     print('SELECT 1:', conn.execute(text('select 1')).scalar())
-    print('tabelas:', len(inspect(conn).get_table_names()))
-    print('token_version:', 'token_version' in [c['name'] for c in inspect(conn).get_columns('usuarios')])
+    print('tabelas:', len(inspetor.get_table_names()))
+    print('token_version:', 'token_version' in [c['name'] for c in inspetor.get_columns('usuarios')])
     print('alembic:', [r[0] for r in conn.execute(text('select version_num from alembic_version'))])
+
+    faltando = []
+    for nome, tabela in sorted(Base.metadata.tables.items()):
+        colunas_db = {c['name'] for c in inspetor.get_columns(nome)}
+        ausentes = [c.name for c in tabela.columns if c.name not in colunas_db]
+        if ausentes:
+            faltando.append(f'{nome}: {", ".join(ausentes)}')
+    print('colunas faltantes:', faltando or 'nenhuma')
 PY
 ```
 
-Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['d8f4a1c6b2e9']`.
+Saída esperada: senha preenchida `True`, placeholder `False`, tamanho `64`, `SELECT 1: 1`, `tabelas: 16`, `token_version: True`, `alembic: ['d8f4a1c6b2e9']`, `colunas faltantes: nenhuma`.
 
 ---
 
@@ -95,7 +113,9 @@ login lucas2@example.com: HTTP 200; /me: HTTP 200, perfil=MEMBRO
 
 Não tente usar `admin@focus.com` / `Admin123`: esse usuário não existe no banco. O bootstrap não o cria porque `app/services/auth_service.py:144-146` só cria o administrador quando a tabela `usuarios` está vazia.
 
-## 2.2 Subir a aplicação e validar no navegador
+## 2.2 Subir/reiniciar a aplicação e validar no navegador
+
+Se ainda não estiverem rodando, use os terminais abaixo. Se já estiverem, reinicie o backend após mudanças de migration e recarregue o frontend.
 
 Terminal 1:
 
@@ -114,13 +134,14 @@ npm run dev
 Depois:
 
 1. Abrir `http://localhost:5173`.
-2. Fazer login com a conta promovida a `ADMIN`.
-3. Confirmar que a dashboard carrega sem erro.
-4. Confirmar que o sino de notificações mostra o número real de não lidas.
-5. Abrir a biblioteca e conferir contagens/tamanho total.
-6. Confirmar que `http://localhost:8000/health` responde `"banco": "ok"`.
-7. Testar criação de notificação e upload de arquivo pequeno.
-8. Trocar a senha da conta admin após o primeiro login.
+2. Fazer login com a conta promovida a `ADMIN` (`lucas@example.com`).
+3. Confirmar que a dashboard carrega sem `500`.
+4. Confirmar que a listagem de setores ativos carrega sem `500`.
+5. Confirmar que o sino de notificações mostra o número real de não lidas.
+6. Abrir a biblioteca e conferir contagens/tamanho total.
+7. Confirmar que `http://localhost:8000/health` responde `"banco": "ok"`.
+8. Testar criação de notificação e upload de arquivo pequeno.
+9. Trocar a senha da conta admin após o primeiro login.
 
 Conta SQLite temporária usada na auditoria: `teste@focus.com` / `Teste123!`. Ela não existe no PostgreSQL real.
 
@@ -253,7 +274,7 @@ Motivo: o `-c` do `psql` envia a SQL direto ao servidor e **não interpola** var
 sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '${SENHA_DB}';"
 ```
 
-## 4.2 Migration em banco legado
+## 4.2 Migrations em banco legado
 
 O banco real já tinha 9 tabelas com dados, mas sem `alembic_version`. `alembic upgrade head` direto falhou:
 
@@ -325,13 +346,13 @@ Resultado final: 16 tabelas, `senha_hash VARCHAR(255)`, `token_version: True`, `
 
 ## Pendente
 
-- [ ] Subir `uvicorn` e `npm run dev`.
-- [ ] Fazer login no navegador com `lucas@example.com`.
-- [ ] Validar sino de notificações e biblioteca.
+- [ ] Recarregar o frontend e confirmar dashboard/setores sem `500` no navegador.
+- [ ] Validar sino de notificações e biblioteca na interface.
+- [ ] Trocar a senha do admin após o primeiro login, se desejar.
 - [ ] Ajustar `.env` de produção, se for publicar.
 
 ---
 
 # 6. Observação
 
-Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as três migrações de recuperação do banco legado estão resolvidos. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas subir a interface e conferir o uso real.
+Não é necessário refazer a auditoria de código: os 30 itens B1-B11/F1-F19, os ajustes de contadores e as três migrações de recuperação do banco legado estão resolvidos. O último desvio encontrado (`setores.status` e outras colunas ausentes) foi corrigido em `d8f4a1c6b2e9` e commitado em `9721faf`. As senhas não estão neste arquivo nem no Git; foram entregues diretamente ao usuário. Falta apenas recarregar a interface e conferir o uso real.
