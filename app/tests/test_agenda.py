@@ -141,3 +141,42 @@ def test_validacao_periodo_reuniao(client, admin):
         },
     )
     assert resposta.status_code == 422
+
+
+def test_reuniao_preserva_instante_com_fuso_horario(client, admin):
+    criada = client.post(
+        "/api/reunioes/",
+        headers=admin["headers"],
+        json={
+            "titulo": "Reunião com fuso",
+            "data_hora_inicio": "2030-05-10T15:00:00-03:00",
+            "data_hora_fim": "2030-05-10T16:00:00-03:00",
+        },
+    )
+    assert criada.status_code == 201, criada.text
+    reuniao = criada.json()
+    # 15:00-03:00 corresponde a 18:00 UTC
+    assert reuniao["data_hora_inicio"].startswith("2030-05-10T18:00:00")
+    assert reuniao["data_hora_fim"].startswith("2030-05-10T19:00:00")
+
+    atualizada = client.patch(
+        f"/api/reunioes/{reuniao['id']}",
+        headers=admin["headers"],
+        json={"data_hora_fim": "2030-05-10T17:00:00-03:00"},
+    )
+    assert atualizada.status_code == 200, atualizada.text
+    assert atualizada.json()["data_hora_fim"].startswith("2030-05-10T20:00:00")
+
+    client.delete(f"/api/reunioes/{reuniao['id']}", headers=admin["headers"])
+
+
+def test_link_recusa_url_sem_dominio(client, membro):
+    resposta = client.post(
+        "/api/links/",
+        headers=membro["headers"],
+        json={
+            "titulo": "Link inválido",
+            "url": "https://nao-e-uma-url",
+        },
+    )
+    assert resposta.status_code == 422

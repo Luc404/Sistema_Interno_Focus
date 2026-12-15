@@ -17,11 +17,15 @@ class UsuarioBase(BaseModel):
 
 
 class UsuarioCreate(UsuarioBase):
-    senha: str = Field(min_length=8, max_length=128)
+    senha: str
 
     @field_validator("senha")
     @classmethod
     def senha_forte(cls, valor: str) -> str:
+        if len(valor) < 8:
+            raise ValueError("A senha deve ter ao menos 8 caracteres")
+        if len(valor) > 128:
+            raise ValueError("A senha deve ter no máximo 128 caracteres")
         if not any(c.isdigit() for c in valor) or not any(c.isalpha() for c in valor):
             raise ValueError("A senha deve conter letras e números")
         return valor

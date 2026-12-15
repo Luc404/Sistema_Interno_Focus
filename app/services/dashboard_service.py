@@ -20,11 +20,26 @@ def resumo(db: Session, usuario: Usuario) -> DashboardResumo:
     inicio_dia = datetime.combine(agora.date(), time.min, tzinfo=timezone.utc)
     fim_dia = datetime.combine(agora.date(), time.max, tzinfo=timezone.utc)
 
+    eh_admin = usuario.perfil == "ADMIN"
     valor_pendente = (
-        db.query(func.coalesce(func.sum(MensalidadeCliente.valor), 0))
-        .filter(MensalidadeCliente.status_pagamento.in_(["PENDENTE", "ATRASADO"]))
-        .scalar()
-        or Decimal("0")
+        (
+            db.query(func.coalesce(func.sum(MensalidadeCliente.valor), 0))
+            .filter(MensalidadeCliente.status_pagamento.in_(["PENDENTE", "ATRASADO"]))
+            .scalar()
+            or Decimal("0")
+        )
+        if eh_admin
+        else Decimal("0")
+    )
+    mensalidades_pendentes = (
+        (
+            db.query(func.count(MensalidadeCliente.id))
+            .filter(MensalidadeCliente.status_pagamento.in_(["PENDENTE", "ATRASADO"]))
+            .scalar()
+            or 0
+        )
+        if eh_admin
+        else 0
     )
 
     proximas = (
@@ -46,12 +61,7 @@ def resumo(db: Session, usuario: Usuario) -> DashboardResumo:
             .scalar()
             or 0
         ),
-        mensalidades_pendentes=(
-            db.query(func.count(MensalidadeCliente.id))
-            .filter(MensalidadeCliente.status_pagamento.in_(["PENDENTE", "ATRASADO"]))
-            .scalar()
-            or 0
-        ),
+        mensalidades_pendentes=mensalidades_pendentes,
         mensalidades_valor_pendente=float(valor_pendente),
         tarefas_pendentes=(
             db.query(func.count(TarefaPessoal.id))

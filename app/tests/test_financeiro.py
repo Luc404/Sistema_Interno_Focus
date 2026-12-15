@@ -29,23 +29,43 @@ def test_crud_mensalidade(client, admin, membro):
 
     listagem = client.get(
         "/api/mensalidades/?status_pagamento=PENDENTE",
-        headers=membro["headers"],
+        headers=admin["headers"],
     )
     assert listagem.status_code == 200
     assert listagem.json()["total"] >= 1
 
-    resumo = client.get("/api/mensalidades/resumo", headers=membro["headers"])
+    resumo = client.get("/api/mensalidades/resumo", headers=admin["headers"])
     assert resumo.status_code == 200
     assert resumo.json()["total"] >= 1
+
+    # MEMBRO não deve acessar listagem, detalhe ou resumo financeiro (BUG-03)
+    assert (
+        client.get("/api/mensalidades/", headers=membro["headers"]).status_code == 403
+    )
+    assert (
+        client.get("/api/mensalidades/resumo", headers=membro["headers"]).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            f"/api/mensalidades/{mensalidade['id']}", headers=membro["headers"]
+        ).status_code
+        == 403
+    )
+    resumo_dash_membro = client.get("/api/dashboard/resumo", headers=membro["headers"])
+    assert resumo_dash_membro.status_code == 200
+    assert resumo_dash_membro.json()["mensalidades_pendentes"] == 0
+    assert resumo_dash_membro.json()["mensalidades_valor_pendente"] == 0.0
 
     paga = client.patch(
         f"/api/mensalidades/{mensalidade['id']}/pagar",
         headers=admin["headers"],
-        json={"data_pagamento": "2030-03-05T12:00:00"},
+        json={"data_pagamento": "2030-03-05T12:00:00Z"},
     )
     assert paga.status_code == 200
     assert paga.json()["status_pagamento"] == "PAGO"
     assert paga.json()["data_pagamento"] is not None
+    assert paga.json()["data_pagamento"].startswith("2030-03-05")
 
     removida = client.delete(
         f"/api/mensalidades/{mensalidade['id']}", headers=admin["headers"]

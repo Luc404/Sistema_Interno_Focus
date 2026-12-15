@@ -43,6 +43,22 @@ def test_registro_publico_bloqueado_com_usuarios_existentes(client):
         },
     )
     assert resposta.status_code == 403
+    assert resposta.json()["detail"] == "O cadastro inicial já foi realizado"
+
+
+def test_registro_senha_curta_mensagem_em_portugues(client):
+    resposta = client.post(
+        "/api/auth/registrar",
+        json={
+            "nome_completo": "Teste Senha",
+            "email": "teste.senha@example.com",
+            "senha": "123",
+        },
+    )
+    assert resposta.status_code == 422
+    mensagens = " ".join(item["msg"] for item in resposta.json()["detail"])
+    assert "ao menos 8 caracteres" in mensagens
+    assert "String should have" not in mensagens
 
 
 def test_alterar_senha(client, membro):

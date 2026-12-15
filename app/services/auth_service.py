@@ -36,7 +36,12 @@ def login(db: Session, email: str, senha: str) -> Token:
 def registrar(db: Session, dados: UsuarioCreate, criador: Usuario | None = None) -> Usuario:
     total_usuarios = db.query(Usuario).count()
     if total_usuarios > 0:
-        if criador is None or criador.perfil != "ADMIN":
+        if criador is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="O cadastro inicial já foi realizado",
+            )
+        if criador.perfil != "ADMIN":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Somente administradores podem cadastrar novos usuários",

@@ -3,7 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_perfis
+from app.core.deps import require_perfis
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -37,7 +37,7 @@ def listar_mensalidades(
     vencimento_inicio: datetime | None = None,
     vencimento_fim: datetime | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_perfis("ADMIN")),
 ):
     return mensalidade_cliente_service.listar_mensalidades(
         db=db,
@@ -53,7 +53,7 @@ def listar_mensalidades(
 @router.get("/resumo", response_model=MensalidadeResumo)
 def obter_resumo(
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_perfis("ADMIN")),
 ):
     return mensalidade_cliente_service.resumo(db)
 
@@ -62,7 +62,7 @@ def obter_resumo(
 def obter_mensalidade(
     mensalidade_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_perfis("ADMIN")),
 ):
     db_mensalidade = mensalidade_cliente_service.obter_mensalidade_por_id(
         db=db, mensalidade_id=mensalidade_id

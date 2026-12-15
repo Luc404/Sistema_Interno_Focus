@@ -113,10 +113,20 @@ def criar_reuniao(db: Session, reuniao: ReuniaoCreate, criador_id: int) -> Reuni
     return db_reuniao
 
 
+def _para_utc(valor: datetime) -> datetime:
+    if valor.tzinfo is None:
+        return valor.replace(tzinfo=timezone.utc)
+    return valor.astimezone(timezone.utc)
+
+
 def atualizar_reuniao(db: Session, db_reuniao: Reuniao, dados: dict) -> Reuniao:
     participantes_ids = dados.pop("participantes_ids", None)
-    inicio = dados.get("data_hora_inicio", db_reuniao.data_hora_inicio)
-    fim = dados.get("data_hora_fim", db_reuniao.data_hora_fim)
+    if "data_hora_inicio" in dados and dados["data_hora_inicio"] is not None:
+        dados["data_hora_inicio"] = _para_utc(dados["data_hora_inicio"])
+    if "data_hora_fim" in dados and dados["data_hora_fim"] is not None:
+        dados["data_hora_fim"] = _para_utc(dados["data_hora_fim"])
+    inicio = _para_utc(dados.get("data_hora_inicio", db_reuniao.data_hora_inicio))
+    fim = _para_utc(dados.get("data_hora_fim", db_reuniao.data_hora_fim))
     if fim <= inicio:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
