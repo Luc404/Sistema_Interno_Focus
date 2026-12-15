@@ -1,3 +1,10 @@
+/**
+ * Chatbots
+ *
+ * Lista de assistentes de IA e área de conversa. O histórico é carregado por
+ * bot e anexado ao estado local; enquanto a resposta volta do backend, uma
+ * mensagem temporária (id negativo) mostra a pergunta como "digitando".
+ */
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -17,12 +24,24 @@ interface ChatbotsProps {
   usuario: Usuario
 }
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado em uma requisição.
+ * @param padrao Mensagem para falhas de rede.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Rótulo amigável do status do bot. */
+/**
+ * Rótulo amigável do status do bot.
+ * Os valores vêm do enum em inglês e são traduzidos para a interface.
+ *
+ * @param status Status persistido no chatbot.
+ * @returns Rótulo em português.
+ */
 function rotuloStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -36,7 +55,13 @@ function rotuloStatus(status: StatusChatbot): string {
   }
 }
 
-/** Classe da pill de acordo com o status. */
+/**
+ * Classe da pill de acordo com o status.
+ * Cada cor ajuda a identificar rapidamente se o bot está apto a responder.
+ *
+ * @param status Status persistido no chatbot.
+ * @returns Sufixo da classe `pill-*`.
+ */
 function classeStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -50,7 +75,12 @@ function classeStatus(status: StatusChatbot): string {
   }
 }
 
-/** Formata a data de criação de um bot. */
+/**
+ * Formata a data de criação de um bot.
+ *
+ * @param iso Data ISO devolvida pela API.
+ * @returns Data abreviada em português.
+ */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -72,6 +102,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
   const [pensando, setPensando] = useState(false)
   const corpoRef = useRef<HTMLDivElement>(null)
   const idTemporarioRef = useRef(-1)
+  const selecionadoIdRef = useRef<number | null>(null)
 
   // Formulário de criação/edição de bot
   const [modalBot, setModalBot] = useState(false)
@@ -87,7 +118,14 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
   const ehAdmin = usuario.perfil === 'ADMIN'
   const selecionado = bots.find((bot) => bot.id === selecionadoId) ?? null
 
-  // Carrega a lista de bots.
+  useEffect(() => {
+    selecionadoIdRef.current = selecionadoId
+  }, [selecionadoId])
+
+  /**
+   * Carrega a lista de bots. Mantemos a seleção anterior quando ela ainda
+   * existe para não voltar ao primeiro bot após uma edição.
+   */
   useEffect(() => {
     let ativo = true
 
@@ -117,7 +155,11 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }, [versao])
 
-  // Carrega o histórico do bot selecionado.
+  /**
+   * Carrega o histórico do bot selecionado.
+   * O ID temporário é usado apenas enquanto a resposta não chega, para que a
+   * troca rápida de bot não deixe mensagens órfãs na tela.
+   */
   useEffect(() => {
     if (!selecionadoId) return
 
@@ -153,17 +195,25 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }, [mensagens, pensando])
 
-  /** Envia a mensagem digitada para o bot selecionado. */
+  /**
+   * Envia a mensagem digitada para o bot selecionado.
+   * A mensagem otimista dá feedback imediato e é substituída pela resposta
+   * persistida quando a API retorna; em caso de erro ela é removida.
+   *
+   * @param texto Texto bruto do campo de entrada.
+   */
   async function enviar(texto: string) {
     const limpo = texto.trim()
-    if (!limpo || !selecionado || pensando) return
+    if (!limpo || !selecionado || pensando || selecionado.status === 'OFFLINE') return
 
+    const chatbotDestinoId = selecionado.id
     const idTemporario = idTemporarioRef.current
     idTemporarioRef.current -= 1
     const mensagemTemporaria: ChatMensagem = {
       id: idTemporario,
-      chatbot_id: selecionado.id,
+      chatbot_id: chatbotDestinoId,
       usuario_id: usuario.id,
+      usuario_nome: usuario.nome_completo,
       papel: 'USER',
       conteudo: limpo,
       criado_em: new Date().toISOString(),
@@ -175,17 +225,21 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     setErro(null)
 
     try {
-      const resposta = await api.chatbots.enviar(selecionado.id, limpo)
-      setMensagens((atuais) => [
-        ...atuais.filter((mensagem) => mensagem.id !== idTemporario),
-        resposta.mensagem_usuario,
-        resposta.resposta,
-      ])
+      const resposta = await api.chatbots.enviar(chatbotDestinoId, limpo)
+      if (selecionadoIdRef.current === chatbotDestinoId) {
+        setMensagens((atuais) => [
+          ...atuais.filter((mensagem) => mensagem.id !== idTemporario),
+          resposta.mensagem_usuario,
+          resposta.resposta,
+        ])
+      }
     } catch (falha) {
-      setMensagens((atuais) =>
-        atuais.filter((mensagem) => mensagem.id !== idTemporario),
-      )
-      setErro(mensagemDeErro(falha, 'Não foi possível enviar a mensagem.'))
+      if (selecionadoIdRef.current === chatbotDestinoId) {
+        setMensagens((atuais) =>
+          atuais.filter((mensagem) => mensagem.id !== idTemporario),
+        )
+        setErro(mensagemDeErro(falha, 'Não foi possível enviar a mensagem.'))
+      }
     } finally {
       setPensando(false)
     }
@@ -395,19 +449,23 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               {!carregandoMensagens &&
                 mensagens.map((mensagem) => {
                   const ehUsuario = mensagem.papel === 'USER'
+                  const ehUsuarioAtual = ehUsuario && mensagem.usuario_id === usuario.id
+                  const nomeUsuario = ehUsuarioAtual
+                    ? usuario.nome_completo
+                    : mensagem.usuario_nome ?? 'Usuário'
+                  const inicialUsuario = nomeUsuario.charAt(0).toUpperCase()
                   return (
                     <div
                       className={`msg ${ehUsuario ? 'user' : 'assistant'}`}
                       key={mensagem.id}
                     >
                       <span className={`msg-avatar ${ehUsuario ? 'user' : 'assistant'}`}>
-                        {ehUsuario ? (
-                          <b>{usuario.nome_completo.charAt(0).toUpperCase()}</b>
-                        ) : (
-                          <IconBot size={15} />
-                        )}
+                        {ehUsuario ? <b>{inicialUsuario}</b> : <IconBot size={15} />}
                       </span>
                       <div className="msg-bubble">
+                        {ehUsuario && (
+                          <span className="msg-author">{ehUsuarioAtual ? 'Você' : nomeUsuario}</span>
+                        )}
                         <p>{mensagem.conteudo}</p>
                         <span className="msg-meta">
                           {new Date(mensagem.criado_em).toLocaleTimeString('pt-BR', {
@@ -441,7 +499,13 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <textarea
                   rows={1}
                   value={input}
-                  placeholder={`Envie uma mensagem para ${selecionado.nome}...`}
+                  maxLength={4000}
+                  placeholder={
+                    selecionado.status === 'OFFLINE'
+                      ? 'Bot offline. Reative-o para enviar mensagens.'
+                      : `Envie uma mensagem para ${selecionado.nome}...`
+                  }
+                  disabled={selecionado.status === 'OFFLINE'}
                   onChange={(evento) => setInput(evento.target.value)}
                   onKeyDown={(evento) => {
                     if (evento.key === 'Enter' && !evento.shiftKey) {
@@ -454,7 +518,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                   type="submit"
                   className="composer-send"
                   aria-label="Enviar"
-                  disabled={!input.trim() || pensando}
+                  disabled={!input.trim() || pensando || selecionado.status === 'OFFLINE'}
                 >
                   <IconSend size={17} />
                 </button>
@@ -464,7 +528,9 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                   <b>Shift+Enter</b> para nova linha
                 </span>
                 <span className="muted">
-                  A IA pode cometer erros — verifique informações críticas.
+                  {selecionado.status === 'OFFLINE'
+                    ? 'Bot offline. Mensagens desabilitadas.'
+                    : 'A IA pode cometer erros — verifique informações críticas.'}
                 </span>
               </div>
             </footer>
@@ -483,6 +549,9 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               <input
                 type="text"
                 value={nome}
+                minLength={2}
+                maxLength={120}
+                required
                 onChange={(evento) => setNome(evento.target.value)}
                 placeholder="Ex.: Assistente Financeiro"
               />
@@ -493,6 +562,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               <textarea
                 rows={2}
                 value={descricao}
+                maxLength={500}
                 onChange={(evento) => setDescricao(evento.target.value)}
                 placeholder="Opcional"
               />
@@ -504,6 +574,9 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <input
                   type="text"
                   value={versaoBot}
+                  minLength={1}
+                  maxLength={20}
+                  required
                   onChange={(evento) => setVersaoBot(evento.target.value)}
                   placeholder="v1.0"
                 />
@@ -514,6 +587,9 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <input
                   type="text"
                   value={modelo}
+                  minLength={2}
+                  maxLength={120}
+                  required
                   onChange={(evento) => setModelo(evento.target.value)}
                   placeholder="gpt-4o"
                 />

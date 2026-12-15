@@ -1,3 +1,11 @@
+/**
+ * Backlogs.tsx
+ *
+ * Responsabilidade: exibir e gerenciar o backlog do sistema em formato de
+ * kanban, com três colunas de status (pendente, em andamento e concluído).
+ * Permite filtrar por tipo/prioridade, buscar por texto, criar, editar,
+ * excluir e mover itens entre colunas via arrastar-e-soltar ou seletor.
+ */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -35,23 +43,47 @@ const tipos: { id: TipoBacklog | 'TODOS'; rotulo: string }[] = [
 
 const prioridades: PrioridadeBacklog[] = ['ALTA', 'MEDIA', 'BAIXA']
 
-/** Converte um erro desconhecido em mensagem legível. */
+/**
+ * Converte um erro desconhecido em mensagem legível.
+ *
+ * @param erro Erro capturado em uma requisição.
+ * @param padrao Mensagem para falhas de rede.
+ * @returns Texto seguro para exibição.
+ */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/** Rótulo amigável do tipo do item. */
+/**
+ * Rótulo amigável do tipo do item.
+ * O array `tipos` usa plurais para os filtros; removemos o "s" no item.
+ *
+ * @param tipo Tipo persistido no backlog.
+ * @returns Rótulo no singular.
+ */
 function rotuloTipo(tipo: TipoBacklog): string {
   const encontrado = tipos.find((item) => item.id === tipo)
   return encontrado?.rotulo.replace(/s$/, '') ?? tipo
 }
 
-/** Rótulo amigável da prioridade. */
+/**
+ * Rótulo amigável da prioridade.
+ * O backend usa `MEDIA` sem acento; a interface exige `MÉDIA`.
+ *
+ * @param prioridade Prioridade persistida no item.
+ * @returns Prioridade acentuada.
+ */
 function rotuloPrioridade(prioridade: PrioridadeBacklog): string {
   return prioridade === 'MEDIA' ? 'MÉDIA' : prioridade
 }
 
-/** Classe de cor da prioridade. */
+/**
+ * Classe de cor da prioridade.
+ * Vermelho = atenção imediata, âmbar = normal, verde = baixa.
+ *
+ * @param prioridade Prioridade persistida no item.
+ * @returns Sufixo da classe `pill-*`.
+ */
 function classePrioridade(prioridade: PrioridadeBacklog): string {
   if (prioridade === 'ALTA') return 'red'
   if (prioridade === 'MEDIA') return 'amber'
@@ -222,7 +254,7 @@ export default function Backlogs({ usuario }: BacklogsProps) {
 
   /** Move um item para outra coluna. */
   async function mudarStatus(item: BacklogItem, novoStatus: StatusBacklog) {
-    if (item.status === novoStatus) return
+    if (item.status === novoStatus || !podeGerenciar(item)) return
 
     try {
       await api.backlog.status(item.id, novoStatus)
@@ -303,12 +335,14 @@ export default function Backlogs({ usuario }: BacklogsProps) {
             <section
               className="kanban-col"
               key={coluna.id}
-              onDragOver={(evento) => evento.preventDefault()}
+              onDragOver={(evento) => {
+                if (arrastando && podeGerenciar(arrastando)) evento.preventDefault()
+              }}
               onDrop={() => {
-                if (arrastando) {
+                if (arrastando && podeGerenciar(arrastando)) {
                   void mudarStatus(arrastando, coluna.id)
-                  setArrastando(null)
                 }
+                setArrastando(null)
               }}
             >
               <div className="kanban-head">
@@ -321,68 +355,76 @@ export default function Backlogs({ usuario }: BacklogsProps) {
                 {carregando && <div className="empty-inline">Carregando...</div>}
 
                 {!carregando &&
-                  itensDaColuna.map((item) => (
-                    <article
-                      className={`kanban-card${arrastando?.id === item.id ? ' dragging' : ''}`}
-                      key={item.id}
-                      draggable
-                      onDragStart={() => setArrastando(item)}
-                      onDragEnd={() => setArrastando(null)}
-                    >
-                      <div className="kanban-card-top">
-                        <span className="chip">
-                          <IconTag size={12} /> {rotuloTipo(item.tipo)}
-                        </span>
-                        <span className={`chip prio-${classePrioridade(item.prioridade)}`}>
-                          {rotuloPrioridade(item.prioridade)}
-                        </span>
-                      </div>
-
-                      <h4
-                        className="kanban-card-title"
-                        onClick={() => abrirEdicao(item)}
-                        title={podeGerenciar(item) ? 'Editar item' : item.titulo}
+                  itensDaColuna.map((item) => {
+                    const gerenciavel = podeGerenciar(item)
+                    return (
+                      <article
+                        className={`kanban-card${arrastando?.id === item.id ? ' dragging' : ''}`}
+                        key={item.id}
+                        draggable={gerenciavel}
+                        onDragStart={() => {
+                          if (gerenciavel) setArrastando(item)
+                        }}
+                        onDragEnd={() => setArrastando(null)}
                       >
-                        {item.titulo}
-                      </h4>
-                      <p>{item.descricao || 'Sem descrição.'}</p>
+                        <div className="kanban-card-top">
+                          <span className="chip">
+                            <IconTag size={12} /> {rotuloTipo(item.tipo)}
+                          </span>
+                          <span className={`chip prio-${classePrioridade(item.prioridade)}`}>
+                            {rotuloPrioridade(item.prioridade)}
+                          </span>
+                        </div>
 
-                      <div className="kanban-card-foot">
-                        <span>
-                          <IconUsers size={13} />{' '}
-                          {item.autor_id === usuario.id ? 'Você' : `Usuário #${item.autor_id}`}
-                        </span>
-                        <span className="muted">{nomeSetor(item.setor_id)}</span>
-                      </div>
-
-                      <div className="kanban-card-actions">
-                        <select
-                          className="kanban-status"
-                          value={item.status}
-                          onChange={(evento) =>
-                            mudarStatus(item, evento.target.value as StatusBacklog)
-                          }
-                          aria-label="Mover item de status"
+                        <h4
+                          className="kanban-card-title"
+                          onClick={() => {
+                            if (gerenciavel) abrirEdicao(item)
+                          }}
+                          title={gerenciavel ? 'Editar item' : item.titulo}
                         >
-                          {colunas.map((opcao) => (
-                            <option key={opcao.id} value={opcao.id}>
-                              {opcao.rotulo}
-                            </option>
-                          ))}
-                        </select>
+                          {item.titulo}
+                        </h4>
+                        <p>{item.descricao || 'Sem descrição.'}</p>
 
-                        {podeGerenciar(item) && (
-                          <button
-                            className="icon-btn sm danger"
-                            title="Excluir item"
-                            onClick={() => excluirItem(item)}
+                        <div className="kanban-card-foot">
+                          <span>
+                            <IconUsers size={13} />{' '}
+                            {item.autor_id === usuario.id ? 'Você' : `Usuário #${item.autor_id}`}
+                          </span>
+                          <span className="muted">{nomeSetor(item.setor_id)}</span>
+                        </div>
+
+                        <div className="kanban-card-actions">
+                          <select
+                            className="kanban-status"
+                            value={item.status}
+                            disabled={!gerenciavel}
+                            onChange={(evento) =>
+                              mudarStatus(item, evento.target.value as StatusBacklog)
+                            }
+                            aria-label="Mover item de status"
                           >
-                            <IconTrash size={14} />
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
+                            {colunas.map((opcao) => (
+                              <option key={opcao.id} value={opcao.id}>
+                                {opcao.rotulo}
+                              </option>
+                            ))}
+                          </select>
+
+                          {gerenciavel && (
+                            <button
+                              className="icon-btn sm danger"
+                              title="Excluir item"
+                              onClick={() => excluirItem(item)}
+                            >
+                              <IconTrash size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
 
                 {!carregando && itensDaColuna.length === 0 && (
                   <div className="empty-inline">Nenhum item nesta coluna.</div>
@@ -409,6 +451,9 @@ export default function Backlogs({ usuario }: BacklogsProps) {
               <input
                 type="text"
                 value={titulo}
+                minLength={2}
+                maxLength={120}
+                required
                 onChange={(evento) => setTitulo(evento.target.value)}
                 placeholder="Ex.: Corrigir timeout no login"
               />
@@ -419,6 +464,7 @@ export default function Backlogs({ usuario }: BacklogsProps) {
               <textarea
                 rows={3}
                 value={descricao}
+                maxLength={2000}
                 onChange={(evento) => setDescricao(evento.target.value)}
                 placeholder="Contexto, critérios de aceite, links..."
               />

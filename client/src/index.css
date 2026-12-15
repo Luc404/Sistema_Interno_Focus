@@ -1,21 +1,40 @@
+/**
+ * Estilos globais da aplicação.
+ *
+ * Este arquivo define apenas o "base": variáveis de tema, reset mínimo e
+ * tipografia. Estilos de componentes ficam em App.css. Toda cor relevante
+ * passa por variáveis customizadas para que os atributos `data-theme` e
+ * `data-mode` (ver theme.ts) consigam trocar a aparência sem duplicar regras.
+ */
+
+/* Fonte carregada externamente; o fallback em --font cobre falha de rede. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
+/*
+ * Reset de box-sizing: sem isso, padding e borda somam ao width declarado e
+ * os cards/painéis estouram o grid em telas estreitas.
+ */
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+/* Valores padrão do tema escuro/violeta; são sobrescritos abaixo. */
 :root {
+  /* Cor de destaque, ajustada por html[data-theme='...']. */
   --brand: #863bff;
   --brand-deep: #7e14ff;
+  /* Tons de lavanda usados em botões e realces sobre fundos claros. */
   --lavender: #e1e1ed;
   --lavender-2: #ececf8;
   --lavender-soft: #ede6ff;
 
+  /* Texto aplicado sobre a cor de destaque. */
   --accent-text: #2a1f47;
   --on-accent: #fff;
 
+  /* Fundos: --bg é a base, --panel/--card são superfícies elevadas. */
   --bg: #0e0c17;
   --bg-soft: #131024;
   --panel: #100d1d;
@@ -25,37 +44,48 @@
   --border: #2a2547;
   --border-soft: rgba(255, 255, 255, 0.06);
 
+  /* Camadas translúcidas para hover/estados sem trocar a cor base. */
   --surface-subtle: rgba(255, 255, 255, 0.03);
   --surface: rgba(255, 255, 255, 0.06);
   --surface-strong: rgba(255, 255, 255, 0.12);
 
+  /* Escala de texto: --muted e --faint para informações secundárias. */
   --text: #f2effb;
   --text-2: #cfc8e8;
   --muted: #a19abf;
   --faint: #6f6a93;
 
+  /* Cores semânticas de status (sucesso, atenção, erro, informação). */
   --green: #34d399;
   --amber: #fbbf24;
   --red: #fb7185;
   --blue: #60a5fa;
 
+  /* Cores de campos e elementos "slate". */
   --slate: #232b3f;
   --input: #231d44;
 
+  /* Sombras e detalhes específicos de card/composer/código. */
   --card-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
   --composer-placeholder: #8896ad;
   --code-bg: #0a0a12;
   --code-text: #d6c9ff;
   --code-logs: #9ee6c8;
 
+  /* Medidas reutilizadas: raio, largura da sidebar e sombra padrão. */
   --radius: 16px;
   --radius-sm: 10px;
   --sidebar-w: 248px;
   --shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  /* Fontes: sistemas operacionais entram como fallback progressivo. */
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+/*
+ * Cada paleta sobrescreve somente as duas variáveis de marca; todo o restante
+ * da interface (botões, links, brilhos) acompanha automaticamente a troca.
+ */
 html[data-theme='blue'] {
   --brand: #3b82f6;
   --brand-deep: #1d4ed8;
@@ -81,7 +111,12 @@ html[data-theme='cyan'] {
   --brand-deep: #0891b2;
 }
 
+/*
+ * Modo claro: mantém as variáveis semânticas (--green, --red etc.) e troca
+ * apenas fundos, textos e sombras. Isso evita reescrever regras de status.
+ */
 html[data-mode='light'] {
+  /* Realces lavanda precisam escurecer para manter contraste no fundo claro. */
   --lavender-soft: #5b31b8;
 
   --bg: #f3f1fa;
@@ -93,6 +128,7 @@ html[data-mode='light'] {
   --border: #e2dcf0;
   --border-soft: rgba(20, 18, 50, 0.08);
 
+  /* Superfícies transparentes agora são escuras sobre fundo claro. */
   --surface-subtle: rgba(20, 18, 50, 0.04);
   --surface: rgba(20, 18, 50, 0.07);
   --surface-strong: rgba(20, 18, 50, 0.12);
@@ -105,17 +141,23 @@ html[data-mode='light'] {
   --slate: #eef0f6;
   --input: #ffffff;
 
+  /* Sombras mais suaves para não "sujar" o fundo claro. */
   --card-shadow: 0 30px 80px rgba(90, 80, 130, 0.35);
   --composer-placeholder: #9aa4ba;
   --shadow: 0 20px 50px rgba(20, 14, 40, 0.18);
 }
 
+/*
+ * A aplicação ocupa a altura toda da janela; o scroll acontece no conteúdo
+ * interno do Shell, mantendo sidebar e topbar sempre visíveis.
+ */
 html,
 body,
 #root {
   height: 100%;
 }
 
+/* Tipografia base e remoção da margem padrão do navegador. */
 body {
   margin: 0;
   background: var(--bg);
@@ -123,29 +165,38 @@ body {
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.5;
+  /* Suavização de fonte: melhora leitura em telas de alta densidade. */
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
+/* Links herdam a cor do texto: a navegação é estilizada por classes próprias. */
 a {
   color: inherit;
   text-decoration: none;
 }
 
+/*
+ * Botões não herdam a fonte do navegador por padrão; o cursor pointer é
+ * importante porque muitos botões são apenas ícones sem texto.
+ */
 button {
   font-family: var(--font);
   cursor: pointer;
 }
 
+/* Campos também precisam da fonte da aplicação explicitamente. */
 input,
 textarea {
   font-family: var(--font);
 }
 
+/* Realce de seleção acompanha a paleta ativa. */
 ::selection {
   background: color-mix(in srgb, var(--brand) 40%, transparent);
 }
 
+/* Scrollbar discreta para não competir com o conteúdo dos painéis. */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
