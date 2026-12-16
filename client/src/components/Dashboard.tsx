@@ -1,178 +1,564 @@
-import type { ComponentType } from 'react'
+/**
+ * Dashboard (Painel)
+ *
+ * Ponto de reorientação do Librarium: data do dia, resumo objetivo do que
+ * importa hoje, três colunas (Agenda, Backlog, Mensalidades) com o item mais
+ * urgente destacado na cor do tema e a faixa "Adicionados ao acervo".
+ */
+import { useEffect, useState } from 'react'
+import { api, ApiError } from '../api/client'
+import type {
+  Arquivo,
+  BacklogItem,
+  DashboardResumo,
+  Mensalidade,
+  TarefaPessoal,
+  Usuario,
+} from '../api/types'
 import {
-  IconBot,
-  IconCalendar,
-  IconChart,
+  BrandMark,
+  GeoBacklog,
+  GeoBilling,
+  GeoCalendar,
+  GeoChatbots,
+  GeoFiles,
+  GeoNotebooks,
   IconChevronRight,
-  IconFile,
-  IconFolder,
-  IconLayers,
-  IconNotebook,
-  IconUsers,
+  IconRefresh,
 } from './icons'
+import { MagicBentoCard } from './MagicBento'
 import type { Section } from './Shell'
 
 interface DashboardProps {
-  user: string
+  usuario: Usuario
   onNavigate: (s: Section) => void
 }
 
-const stats = [
-  { icon: IconCalendar, label: 'Reuniões hoje', value: '4', tone: 'violet' },
-  { icon: IconChart, label: 'Mensalidades pendentes', value: '7', tone: 'amber' },
-  { icon: IconFile, label: 'Arquivos na biblioteca', value: '182', tone: 'blue' },
-  { icon: IconLayers, label: 'Itens no backlog', value: '36', tone: 'green' },
-]
+function formatarHora(iso: string): string {
+  return new Date(iso).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
 
-const modules: { id: Section; label: string; desc: string; icon: ComponentType<{ size?: number }> }[] = [
-  { id: 'files', label: 'Arquivos', desc: 'Biblioteca de arquivos e links úteis', icon: IconFolder },
-  { id: 'calendar', label: 'Agenda', desc: 'Reuniões, tarefas pessoais e mensalidades', icon: IconCalendar },
-  { id: 'backlogs', label: 'Backlog', desc: 'Demandas, melhorias e correções do time', icon: IconLayers },
-  { id: 'chatbots', label: 'Chatbots', desc: 'Assistentes de IA e automações ativas', icon: IconBot },
-  { id: 'notebooks', label: 'Notebooks', desc: 'Documentação e boas práticas internas', icon: IconNotebook },
-]
+function formatarDiaCurto(iso: string): string {
+  return new Date(iso).toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+  })
+}
 
-const meetings = [
-  { time: '09:30', title: 'Daily — Equipe de desenvolvimento', who: 'Backend · 6 participantes', tag: 'Reunião' },
-  { time: '11:00', title: 'Review de mensalidades — Clientes', who: 'Financeiro · 3 participantes', tag: 'Reunião' },
-  { time: '14:30', title: 'Planejamento do backlog da sprint', who: 'Produto · 8 participantes', tag: 'Reunião' },
-]
+function formatarDiaData(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  if (match) {
+    return new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+    ).toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: 'short',
+    })
+  }
+  return formatarDiaCurto(iso)
+}
 
-const tasks = [
-  { title: 'Revisar migração de banco de dados', status: 'EM ANDAMENTO' },
-  { title: 'Subir relatório de vendas de agosto', status: 'PENDENTE' },
-  { title: 'Atualizar pasta de contratos 2026', status: 'CONCLUÍDA' },
-]
+function formatarMoeda(valor: number): string {
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
 
-export default function Dashboard({ user, onNavigate }: DashboardProps) {
-  const firstName = user.split(' ')[0]
+function formatarTamanho(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function extensaoCurta(mime: string, caminho: string): string {
+  const ponto = caminho.lastIndexOf('.')
+  if (ponto !== -1 && ponto < caminho.length - 1) {
+    return caminho.slice(ponto + 1).toUpperCase().slice(0, 6)
+  }
+  const barra = mime.indexOf('/')
+  return barra !== -1 ? mime.slice(barra + 1).toUpperCase().slice(0, 6) : 'ARQ'
+}
+
+const PRIORIDADE_PESO: Record<BacklogItem['prioridade'], number> = {
+  ALTA: 0,
+  MEDIA: 1,
+  BAIXA: 2,
+}
+
+const STATUS_MENSALIDADE_PESO: Record<Mensalidade['status_pagamento'], number> = {
+  ATRASADO: 0,
+  PENDENTE: 1,
+  PAGO: 2,
+}
+
+function montarFraseResumo(resumo: DashboardResumo | null, nome: string): string {
+  if (!resumo) return `Bem-vindo de volta, ${nome}.`
+
+  const partes: string[] = []
+
+  if (resumo.reunioes_hoje > 0) {
+    partes.push(
+      resumo.reunioes_hoje === 1
+        ? '1 reunião marcada para hoje'
+        : `${resumo.reunioes_hoje} reuniões marcadas para hoje`,
+    )
+  }
+
+  if (resumo.mensalidades_pendentes > 0) {
+    const qtd =
+      resumo.mensalidades_pendentes === 1
+        ? '1 mensalidade pendente'
+        : `${resumo.mensalidades_pendentes} mensalidades pendentes`
+    const valor =
+      resumo.mensalidades_valor_pendente > 0
+        ? ` (${formatarMoeda(resumo.mensalidades_valor_pendente)})`
+        : ''
+    partes.push(`${qtd}${valor}`)
+  }
+
+  if (partes.length === 0 && resumo.itens_backlog_pendentes > 0) {
+    partes.push(
+      resumo.itens_backlog_pendentes === 1
+        ? '1 demanda aguardando no backlog'
+        : `${resumo.itens_backlog_pendentes} demandas aguardando no backlog`,
+    )
+  }
+
+  if (partes.length === 0) {
+    return `Dia tranquilo, ${nome}. Nenhuma reunião ou cobrança pendente hoje.`
+  }
+
+  const texto =
+    partes.length === 1
+      ? partes[0]
+      : `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`
+
+  return `${nome}, hoje há ${texto}.`
+}
+
+export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
+  const [resumo, setResumo] = useState<DashboardResumo | null>(null)
+  const [tarefas, setTarefas] = useState<TarefaPessoal[]>([])
+  const [backlogs, setBacklogs] = useState<BacklogItem[]>([])
+  const [mensalidades, setMensalidades] = useState<Mensalidade[]>([])
+  const [arquivos, setArquivos] = useState<Arquivo[]>([])
+  const [erro, setErro] = useState<string | null>(null)
+  const [carregando, setCarregando] = useState(true)
+
+  const ehAdmin = usuario.perfil === 'ADMIN'
+
+  useEffect(() => {
+    let ativo = true
+
+    async function carregar() {
+      setCarregando(true)
+      setErro(null)
+
+      try {
+        const [
+          dadosResumo,
+          paginaTarefas,
+          paginaBacklogs,
+          paginaMensalidades,
+          paginaArquivos,
+        ] = await Promise.all([
+          api.dashboard.resumo(),
+          api.tarefas.minhas({ limit: 8 }),
+          api.backlog.list({ limit: 12 }),
+          ehAdmin
+            ? api.mensalidades.list({ limit: 12 })
+            : Promise.resolve({ items: [], total: 0, skip: 0, limit: 12 }),
+          api.arquivos.list({ limit: 6 }),
+        ])
+
+        if (!ativo) return
+        setResumo(dadosResumo)
+        setTarefas(paginaTarefas.items)
+        setBacklogs(paginaBacklogs.items)
+        setMensalidades(paginaMensalidades.items)
+        setArquivos(paginaArquivos.items)
+      } catch (error) {
+        if (!ativo) return
+        setErro(
+          error instanceof ApiError
+            ? error.message
+            : 'Não foi possível carregar o painel.',
+        )
+      } finally {
+        if (ativo) setCarregando(false)
+      }
+    }
+
+    void carregar()
+    return () => {
+      ativo = false
+    }
+  }, [ehAdmin])
+
+  const agora = new Date()
+  const diaNumero = String(agora.getDate()).padStart(2, '0')
+  const mesAbrev = agora
+    .toLocaleDateString('pt-BR', { month: 'short' })
+    .replace('.', '')
+    .toUpperCase()
+  const diaSemana = agora
+    .toLocaleDateString('pt-BR', { weekday: 'long' })
+    .replace('-feira', '')
+    .toUpperCase()
+  const primeiroNome = usuario.nome_completo.split(' ')[0]
+
+  // Ordenação editorial para cada coluna (mais urgente primeiro)
+  const agendaItens: {
+    id: string
+    titulo: string
+    detalhe: string
+    badge: string
+  }[] = [
+    ...(resumo?.proximas_reunioes ?? []).map((r) => ({
+      id: `reuniao-${r.id}`,
+      titulo: r.titulo,
+      detalhe: `${formatarDiaCurto(r.data_hora_inicio)} · Reunião`,
+      badge: formatarHora(r.data_hora_inicio),
+    })),
+    ...tarefas
+      .filter((t) => t.status !== 'CONCLUIDA')
+      .map((t) => ({
+        id: `tarefa-${t.id}`,
+        titulo: t.titulo,
+        detalhe: t.data_limite
+          ? `Limite ${formatarDiaCurto(t.data_limite)}`
+          : 'Tarefa pessoal',
+        badge: t.status === 'EM_ANDAMENTO' ? 'ANDAMENTO' : 'TAREFA',
+      })),
+  ].slice(0, 5)
+
+  const backlogItens = [...backlogs]
+    .filter((item) => item.status !== 'CONCLUIDO')
+    .sort((a, b) => PRIORIDADE_PESO[a.prioridade] - PRIORIDADE_PESO[b.prioridade])
+    .slice(0, 5)
+
+  const mensalidadeItens = [...mensalidades]
+    .filter((m) => m.status_pagamento !== 'PAGO')
+    .sort((a, b) => {
+      const diffStatus =
+        STATUS_MENSALIDADE_PESO[a.status_pagamento] -
+        STATUS_MENSALIDADE_PESO[b.status_pagamento]
+      if (diffStatus !== 0) return diffStatus
+      return (
+        new Date(a.data_vencimento).getTime() - new Date(b.data_vencimento).getTime()
+      )
+    })
+    .slice(0, 5)
+
+  if (carregando) {
+    return (
+      <div className="page home-page">
+        <div className="empty-state">
+          <span className="spinner" />
+          Carregando painel...
+        </div>
+      </div>
+    )
+  }
+
+  if (erro) {
+    return (
+      <div className="page home-page">
+        <div className="empty-state">
+          <p className="form-error" role="alert">
+            {erro}
+          </p>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => window.location.reload()}
+          >
+            <IconRefresh size={16} /> Tentar novamente
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="page home-page">
-      <div className="home-hero">
-        <div>
-          <span className="eyebrow">Sistema Interno</span>
-          <h2>Olá, {firstName}. 👋</h2>
-          <p>Veja o que está acontecendo hoje na Focus Solutions.</p>
+      <header className="today-band">
+        <div className="today-date">
+          <span className="today-day">{diaNumero}</span>
+          <div className="today-meta">
+            <span>{mesAbrev}</span>
+            <span>{diaSemana}</span>
+          </div>
         </div>
-        <div className="home-hero-badge">
-          <span className="status-dot on" />
-          Todos os sistemas operando
+        <div className="today-brief">
+          <h1 className="today-sentence">{montarFraseResumo(resumo, primeiroNome)}</h1>
+          <div className="today-counts">
+            <span>
+              <b>{resumo?.arquivos ?? 0}</b> no acervo
+            </span>
+            <span>
+              <b>{resumo?.itens_backlog_pendentes ?? 0}</b> em backlog
+            </span>
+            <span>
+              <b>{resumo?.tarefas_pendentes ?? 0}</b> tarefas abertas
+            </span>
+          </div>
         </div>
-      </div>
+      </header>
 
-      <section className="stats-grid">
-        {stats.map((s) => {
-          const Icon = s.icon
-          return (
-            <div className="stat-card" key={s.label}>
-              <div className={`stat-icon tone-${s.tone}`}>
-                <Icon size={20} />
-              </div>
-              <div>
-                <span>{s.label}</span>
-                <strong>{s.value}</strong>
-              </div>
+      <section className="home-triptych" aria-label="Resumo operacional">
+        {/* Coluna 1: Agenda */}
+        <div className="triptych-col">
+          <div className="col-head">
+            <h2>
+              <GeoCalendar size={13} />
+              <span>Agenda</span>
+              <b className="col-count">{agendaItens.length}</b>
+            </h2>
+            <button
+              type="button"
+              className="col-link"
+              onClick={() => onNavigate('calendar')}
+            >
+              Abrir <IconChevronRight size={14} />
+            </button>
+          </div>
+          <div className="col-list">
+            {agendaItens.length === 0 ? (
+              <p className="col-empty">Nenhuma reunião ou tarefa pendente.</p>
+            ) : (
+              agendaItens.map((item, idx) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`col-item${idx === 0 ? ' urgent' : ''}`}
+                  onClick={() => onNavigate('calendar')}
+                >
+                  <div className="col-item-top">
+                    <span className="col-item-tag">{item.badge}</span>
+                    <span className="col-item-meta">{item.detalhe}</span>
+                  </div>
+                  <strong className="col-item-title">{item.titulo}</strong>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Coluna 2: Backlog */}
+        <div className="triptych-col">
+          <div className="col-head">
+            <h2>
+              <GeoBacklog size={13} />
+              <span>Backlog</span>
+              <b className="col-count">{backlogItens.length}</b>
+            </h2>
+            <button
+              type="button"
+              className="col-link"
+              onClick={() => onNavigate('backlogs')}
+            >
+              Abrir <IconChevronRight size={14} />
+            </button>
+          </div>
+          <div className="col-list">
+            {backlogItens.length === 0 ? (
+              <p className="col-empty">Nenhuma demanda aberta no backlog.</p>
+            ) : (
+              backlogItens.map((item, idx) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`col-item${idx === 0 ? ' urgent' : ''}`}
+                  onClick={() => onNavigate('backlogs')}
+                >
+                  <div className="col-item-top">
+                    <span className="col-item-tag">{item.prioridade}</span>
+                    <span className="col-item-meta">{item.tipo}</span>
+                  </div>
+                  <strong className="col-item-title">{item.titulo}</strong>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Coluna 3: Mensalidades (apenas administradores) */}
+        {ehAdmin && (
+          <div className="triptych-col">
+            <div className="col-head">
+              <h2>
+                <GeoBilling size={13} />
+                <span>Mensalidades</span>
+                <b className="col-count">{mensalidadeItens.length}</b>
+              </h2>
+              <button
+                type="button"
+                className="col-link"
+                onClick={() => onNavigate('mensalidades')}
+              >
+                Abrir <IconChevronRight size={14} />
+              </button>
             </div>
-          )
-        })}
+            <div className="col-list">
+              {mensalidadeItens.length === 0 ? (
+                <p className="col-empty">Nenhuma mensalidade em aberto.</p>
+              ) : (
+                mensalidadeItens.map((m, idx) => (
+                  <button
+                    type="button"
+                    key={m.id}
+                    className={`col-item${idx === 0 ? ' urgent' : ''}`}
+                    onClick={() => onNavigate('mensalidades')}
+                  >
+                    <div className="col-item-top">
+                      <span className="col-item-tag">{m.status_pagamento}</span>
+                      <span className="col-item-meta">
+                        vence {formatarDiaData(m.data_vencimento)}
+                      </span>
+                    </div>
+                    <div className="col-item-row">
+                      <strong className="col-item-title">{m.nome_cliente}</strong>
+                      <span className="col-item-value">{formatarMoeda(m.valor)}</span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
-      <div className="home-columns">
-        <section className="panel">
-          <div className="panel-head">
-            <h3>Próximas reuniões</h3>
-            <button className="link" onClick={() => onNavigate('calendar')}>
-              Ver agenda <IconChevronRight size={15} />
-            </button>
-          </div>
-          <div className="list">
-            {meetings.map((m) => (
-              <div className="list-row" key={m.title}>
-                <div className="time-chip">{m.time}</div>
-                <div className="list-row-body">
-                  <strong>{m.title}</strong>
-                  <span>{m.who}</span>
-                </div>
-                <span className="chip">{m.tag}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h3>Minhas tarefas</h3>
-            <button className="link" onClick={() => onNavigate('calendar')}>
-              Ver todas <IconChevronRight size={15} />
-            </button>
-          </div>
-          <div className="list">
-            {tasks.map((t) => (
-              <div className="list-row" key={t.title}>
-                <span className="checkbox" aria-hidden="true" />
-                <div className="list-row-body">
-                  <strong>{t.title}</strong>
-                </div>
-                <span className={`pill pill-${t.status === 'EM ANDAMENTO' ? 'blue' : t.status === 'CONCLUÍDA' ? 'green' : 'amber'}`}>
-                  {t.status}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h3>Equipe</h3>
-            <button className="link">
-              Gerenciar <IconChevronRight size={15} />
-            </button>
-          </div>
-          <div className="team">
-            <div className="team-avatars">
-              <span className="avatar">M</span>
-              <span className="avatar">R</span>
-              <span className="avatar">A</span>
-              <span className="avatar">P</span>
-              <span className="avatar avatar-more">+3</span>
-            </div>
-            <div className="team-meta">
-              <strong>12 colaboradores ativos</strong>
-              <span>
-                <IconUsers size={15} /> Distribuídos em 4 setores
-              </span>
-            </div>
-          </div>
-          <div className="team-setores">
-            {['Desenvolvimento', 'Financeiro', 'Atendimento', 'Comercial'].map((s, i) => (
-              <span className="chip" key={s}>
-                <i className={`dot-${['violet', 'blue', 'green', 'amber'][i]}`} /> {s}
-              </span>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      <section className="panel modules-panel">
-        <div className="panel-head">
-          <h3>Módulos</h3>
-          <span className="muted">Acesse rapidamente</span>
+      <section className="acervo-band" aria-label="Adicionados ao acervo">
+        <div className="col-head">
+          <h2>
+            <GeoFiles size={13} />
+            <span>Adicionados ao acervo</span>
+          </h2>
+          <button
+            type="button"
+            className="col-link"
+            onClick={() => onNavigate('files')}
+          >
+            Ver biblioteca <IconChevronRight size={14} />
+          </button>
         </div>
-        <div className="modules-grid">
-          {modules.map((m) => {
-            const Icon = m.icon
-            return (
-              <button className="module-card" key={m.id} onClick={() => onNavigate(m.id)}>
-                <span className="module-icon">
-                  <Icon size={22} />
+
+        {arquivos.length === 0 ? (
+          <div className="acervo-empty">
+            <span className="acervo-empty-mark" aria-hidden="true">
+              <BrandMark size={18} />
+            </span>
+            <p>Nenhum arquivo adicionado ao acervo ainda.</p>
+            <button
+              type="button"
+              className="link"
+              onClick={() => onNavigate('files')}
+            >
+              Abrir biblioteca
+            </button>
+          </div>
+        ) : (
+          <div className="acervo-list">
+            {arquivos.map((arquivo) => (
+              <button
+                type="button"
+                key={arquivo.id}
+                className="acervo-row"
+                onClick={() => onNavigate('files')}
+              >
+                <span className="acervo-ext">
+                  {extensaoCurta(arquivo.tipo_mime, arquivo.caminho_arquivo)}
                 </span>
-                <strong>{m.label}</strong>
-                <span>{m.desc}</span>
-                <IconChevronRight className="module-arrow" size={18} />
+                <strong className="acervo-title">{arquivo.titulo}</strong>
+                <span className="acervo-cat">{arquivo.categoria ?? 'Acervo'}</span>
+                <span className="acervo-size">
+                  {formatarTamanho(arquivo.tamanho_bytes)}
+                </span>
+                <span className="acervo-date">
+                  {formatarDiaCurto(arquivo.data_upload)}
+                </span>
               </button>
-            )
-          })}
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="quick-band" aria-label="Acesso rápido aos módulos">
+        <div className="col-head">
+          <h2>
+            <span>Acesso rápido</span>
+          </h2>
+        </div>
+        <div className="quick-bento">
+          <MagicBentoCard className="bento-wide" onClick={() => onNavigate('files')}>
+            <span className="bento-icon">
+              <GeoFiles size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Arquivos</strong>
+              <span>Documentos, pastas e links</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
+
+          <MagicBentoCard onClick={() => onNavigate('calendar')}>
+            <span className="bento-icon">
+              <GeoCalendar size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Agenda</strong>
+              <span>Reuniões e tarefas</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
+
+          <MagicBentoCard onClick={() => onNavigate('mensalidades')}>
+            <span className="bento-icon">
+              <GeoBilling size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Mensalidades</strong>
+              <span>Vencimentos e pagamentos</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
+
+          <MagicBentoCard onClick={() => onNavigate('backlogs')}>
+            <span className="bento-icon">
+              <GeoBacklog size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Backlog</strong>
+              <span>Demandas e prioridades</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
+
+          <MagicBentoCard onClick={() => onNavigate('notebooks')}>
+            <span className="bento-icon">
+              <GeoNotebooks size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Notebooks</strong>
+              <span>Documentação interna</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
+
+          <MagicBentoCard className="bento-wide" onClick={() => onNavigate('chatbots')}>
+            <span className="bento-icon">
+              <GeoChatbots size={22} />
+            </span>
+            <span className="bento-body">
+              <strong>Assistente IA</strong>
+              <span>Bots ativos da equipe</span>
+            </span>
+            <IconChevronRight size={14} className="bento-arrow" />
+          </MagicBentoCard>
         </div>
       </section>
     </div>

@@ -1,131 +1,952 @@
-import { useState } from 'react'
-import type { ComponentType } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentType, FormEvent } from 'react'
+import { api } from '../api/client'
+import type { Notificacao, ResultadoBusca, Usuario } from '../api/types'
 import {
+  BrandMark,
+  GeoBacklog,
+  GeoBilling,
+  GeoCalendar,
+  GeoChatbots,
+  GeoFiles,
+  GeoHome,
+  GeoNotebooks,
+  GeoTeam,
   IconBell,
-  IconBook,
-  IconBot,
-  IconCalendar,
-  IconFolder,
-  IconGrid,
-  IconLayers,
+  IconCheck,
   IconLogout,
-  IconNotebook,
+  IconRefresh,
   IconSearch,
+  IconTrash,
+  IconX,
 } from './icons'
 import Dashboard from './Dashboard'
 import Librarium from './Librarium'
 import CalendarView from './CalendarView'
+import Mensalidades from './Mensalidades'
 import Backlogs from './Backlogs'
 import Chatbots from './Chatbots'
+import Modal from './Modal'
 import Notebooks from './Notebooks'
+import Team from './Team'
 import ThemePicker from './ThemePicker'
+import { Toast } from './Toast'
+import { ErrorBoundary } from './ErrorBoundary'
 
-export type Section = 'home' | 'files' | 'calendar' | 'backlogs' | 'chatbots' | 'notebooks'
+export type Section =
+  | 'home'
+  | 'files'
+  | 'calendar'
+  | 'mensalidades'
+  | 'backlogs'
+  | 'notebooks'
+  | 'chatbots'
+  | 'team'
 
 interface ShellProps {
-  user: string
+  /** Usuário autenticado, usado no cabeçalho e no controle de permissões. */
+  usuario: Usuario
+  /** Atualiza o usuário na raiz após editar o próprio perfil. */
+  onUsuarioAtualizado: (usuario: Usuario) => void
   onLogout: () => void
 }
 
-const nav: { id: Section; label: string; icon: ComponentType<{ size?: number }> }[] = [
-  { id: 'home', label: 'Início', icon: IconGrid },
-  { id: 'files', label: 'Arquivos', icon: IconFolder },
-  { id: 'calendar', label: 'Agenda', icon: IconCalendar },
-  { id: 'backlogs', label: 'Backlog', icon: IconLayers },
-  { id: 'chatbots', label: 'Chatbots', icon: IconBot },
-  { id: 'notebooks', label: 'Notebooks', icon: IconNotebook },
+/** Itens fixos da navegação lateral com formas geométricas próprias. */
+const nav: {
+  id: Section
+  label: string
+  icon: ComponentType<{ size?: number }>
+  adminOnly?: boolean
+}[] = [
+  { id: 'home', label: 'Início', icon: GeoHome },
+  { id: 'files', label: 'Arquivos', icon: GeoFiles },
+  { id: 'calendar', label: 'Agenda', icon: GeoCalendar },
+  { id: 'mensalidades', label: 'Mensalidades', icon: GeoBilling, adminOnly: true },
+  { id: 'backlogs', label: 'Backlog', icon: GeoBacklog },
+  { id: 'notebooks', label: 'Notebooks', icon: GeoNotebooks },
+  { id: 'chatbots', label: 'Assistente IA', icon: GeoChatbots },
+  { id: 'team', label: 'Equipe', icon: GeoTeam, adminOnly: true },
 ]
 
+/** Título, subtítulo e placeholder de busca de cada seção. */
 const meta: Record<Section, { title: string; subtitle: string; placeholder: string }> = {
-  home: { title: 'Painel', subtitle: 'Visão geral do sistema interno', placeholder: 'Pesquisar em todo o sistema' },
-  files: { title: 'Librarium', subtitle: 'Biblioteca de arquivos e links', placeholder: 'Search system wide' },
-  calendar: { title: 'Agenda', subtitle: 'Reuniões, tarefas e mensalidades', placeholder: 'Pesquisar compromissos' },
-  backlogs: { title: 'Backlog', subtitle: 'Demandas, melhorias e correções', placeholder: 'Pesquisar itens do backlog' },
-  chatbots: { title: 'Assistente IA', subtitle: 'Bots ativos do Focus', placeholder: 'Search bots' },
-  notebooks: { title: 'Notebooks', subtitle: 'Documentação interna', placeholder: 'Search notebooks' },
+  home: {
+    title: 'Painel',
+    subtitle: 'Acervo e operação do dia',
+    placeholder: 'Buscar arquivos, reuniões, demandas, notebooks...',
+  },
+  files: {
+    title: 'Arquivos',
+    subtitle: 'Biblioteca de arquivos e links do acervo',
+    placeholder: 'Pesquisar arquivos e links',
+  },
+  calendar: {
+    title: 'Agenda',
+    subtitle: 'Reuniões e tarefas pessoais',
+    placeholder: 'Pesquisar compromissos',
+  },
+  mensalidades: {
+    title: 'Mensalidades',
+    subtitle: 'Controle financeiro de clientes',
+    placeholder: 'Pesquisar no sistema',
+  },
+  backlogs: {
+    title: 'Backlog',
+    subtitle: 'Demandas, melhorias e correções',
+    placeholder: 'Pesquisar itens do backlog',
+  },
+  notebooks: {
+    title: 'Notebooks',
+    subtitle: 'Documentação interna',
+    placeholder: 'Pesquisar notebooks',
+  },
+  chatbots: {
+    title: 'Assistente IA',
+    subtitle: 'Bots ativos da Focus',
+    placeholder: 'Pesquisar bots',
+  },
+  team: {
+    title: 'Equipe',
+    subtitle: 'Usuários, setores e permissões',
+    placeholder: 'Pesquisar usuários e setores',
+  },
 }
 
-export default function Shell({ user, onLogout }: ShellProps) {
-  const [section, setSection] = useState<Section>('home')
+/** Converte o tipo retornado pela busca global para a seção correspondente. */
+function secaoDoResultado(tipo: string): Section | null {
+  switch (tipo) {
+    case 'arquivo':
+    case 'link':
+    case 'categoria':
+    case 'pasta':
+      return 'files'
+    case 'backlog':
+      return 'backlogs'
+    case 'reuniao':
+    case 'tarefa':
+      return 'calendar'
+    case 'mensalidade':
+      return 'mensalidades'
+    case 'notebook':
+      return 'notebooks'
+    case 'usuario':
+    case 'setor':
+      return 'team'
+    case 'notificacao':
+      return 'home'
+    default:
+      return null
+  }
+}
 
-  const initial = user.charAt(0).toUpperCase()
+/** Converte o link de uma notificação em uma seção interna. */
+function secaoDoLink(link: string | null): Section | null {
+  if (!link) return null
+  if (link.includes('mensalidade') || link.includes('financeiro')) return 'mensalidades'
+  if (link.includes('agenda') || link.includes('reuniao') || link.includes('tarefa')) {
+    return 'calendar'
+  }
+  if (link.includes('backlog')) return 'backlogs'
+  if (link.includes('arquivo') || link.includes('biblioteca')) return 'files'
+  if (link.includes('notebook')) return 'notebooks'
+  if (link.includes('chat')) return 'chatbots'
+  if (link.includes('equipe') || link.includes('usuario')) return 'team'
+  return null
+}
+
+/** Formata a data de uma notificação de forma curta. */
+function dataCurta(iso: string): string {
+  return new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+/** Seções válidas para deep-link via hash (#/files, #/backlogs...). */
+const SECOES = new Set<Section>([
+  'home',
+  'files',
+  'calendar',
+  'mensalidades',
+  'backlogs',
+  'notebooks',
+  'chatbots',
+  'team',
+])
+
+/** Lê a seção pedida na URL, se for válida. */
+function secaoDoHash(): Section | null {
+  const hash = window.location.hash.replace(/^#\/?/, '')
+  return SECOES.has(hash as Section) ? (hash as Section) : null
+}
+
+export default function Shell({
+  usuario,
+  onUsuarioAtualizado,
+  onLogout,
+}: ShellProps) {
+  const [section, setSection] = useState<Section>(() => secaoDoHash() ?? 'home')
+  const [menuAberto, setMenuAberto] = useState(false)
+  // Remonta o Dashboard ao voltar para o painel, forçando dados frescos.
+  const [dashboardVersao, setDashboardVersao] = useState(0)
+
+  // Indicador deslizante da navegação (movimento-assinatura)
+  const navListRef = useRef<HTMLDivElement>(null)
+  const navBtnRefs = useRef<Partial<Record<Section, HTMLButtonElement | null>>>({})
+  const [indicator, setIndicator] = useState<{ y: number; h: number; ready: boolean }>({
+    y: 0,
+    h: 40,
+    ready: false,
+  })
+
+  // Busca global
+  const [termo, setTermo] = useState('')
+  const [resultados, setResultados] = useState<ResultadoBusca[]>([])
+  const [buscando, setBuscando] = useState(false)
+  const [buscaAberta, setBuscaAberta] = useState(false)
+  const [erroBusca, setErroBusca] = useState<string | null>(null)
+
+  // Notificações
+  const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
+  // Contagem agregada do backend: não depende do lote carregado no sino.
+  const [notificacoesNaoLidas, setNotificacoesNaoLidas] = useState(0)
+  const [notificacoesAbertas, setNotificacoesAbertas] = useState(false)
+  const [carregandoNotificacoes, setCarregandoNotificacoes] = useState(false)
+
+  // Edição do próprio perfil
+  const [perfilAberto, setPerfilAberto] = useState(false)
+  const [perfilNome, setPerfilNome] = useState('')
+  const [perfilCargo, setPerfilCargo] = useState('')
+  const [salvandoPerfil, setSalvandoPerfil] = useState(false)
+  const [erroPerfil, setErroPerfil] = useState<string | null>(null)
+
+  // Alteração de senha dentro do modal de perfil
+  const [senhaAtual, setSenhaAtual] = useState('')
+  const [novaSenha, setNovaSenha] = useState('')
+  const [confirmarSenha, setConfirmarSenha] = useState('')
+  const [alterandoSenha, setAlterandoSenha] = useState(false)
+  const [erroSenha, setErroSenha] = useState<string | null>(null)
+  const [sucessoSenha, setSucessoSenha] = useState<string | null>(null)
+
+  const buscaRef = useRef<HTMLDivElement>(null)
+  const buscaInputRef = useRef<HTMLInputElement>(null)
+  const notificacoesRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLElement>(null)
+
+  const visibleNav = useMemo(
+    () => nav.filter((item) => !item.adminOnly || usuario.perfil === 'ADMIN'),
+    [usuario.perfil],
+  )
+
+  const inicial = usuario.nome_completo.charAt(0).toUpperCase()
+
+  // Atualiza posição do bloco ativo deslizante na barra lateral (inclusive após carga de fonte e resize)
+  useLayoutEffect(() => {
+    function medir() {
+      const btn = navBtnRefs.current[section]
+      if (!btn) return
+      setIndicator({
+        y: btn.offsetTop,
+        h: btn.offsetHeight,
+        ready: true,
+      })
+    }
+
+    medir()
+    window.addEventListener('resize', medir)
+    void document.fonts?.ready.then(medir)
+    return () => {
+      window.removeEventListener('resize', medir)
+    }
+  }, [section, visibleNav.length])
+
+  // Atalho global Ctrl+K / Cmd+K para focar a busca
+  useEffect(() => {
+    function onGlobalKey(evento: KeyboardEvent) {
+      if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
+        evento.preventDefault()
+        buscaInputRef.current?.focus()
+        buscaInputRef.current?.select()
+      }
+    }
+    document.addEventListener('keydown', onGlobalKey)
+    return () => document.removeEventListener('keydown', onGlobalKey)
+  }, [])
+
+  /** Abre o modal de perfil com os dados atuais. */
+  function abrirPerfil() {
+    setPerfilNome(usuario.nome_completo)
+    setPerfilCargo(usuario.cargo ?? '')
+    setErroPerfil(null)
+    setSenhaAtual('')
+    setNovaSenha('')
+    setConfirmarSenha('')
+    setErroSenha(null)
+    setSucessoSenha(null)
+    setPerfilAberto(true)
+  }
+
+  /** Salva nome e cargo do próprio usuário. */
+  async function salvarPerfil(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    const nomeLimpo = perfilNome.trim()
+
+    if (nomeLimpo.length < 2) {
+      setErroPerfil('Informe seu nome completo.')
+      return
+    }
+
+    setSalvandoPerfil(true)
+    setErroPerfil(null)
+
+    try {
+      const atualizado = await api.usuarios.updateMe({
+        nome_completo: nomeLimpo,
+        cargo: perfilCargo.trim() || null,
+      })
+      onUsuarioAtualizado(atualizado)
+      setPerfilAberto(false)
+    } catch (falha) {
+      setErroPerfil(
+        falha instanceof Error ? falha.message : 'Não foi possível salvar o perfil.',
+      )
+    } finally {
+      setSalvandoPerfil(false)
+    }
+  }
+
+  /** Altera a senha do usuário autenticado. */
+  async function alterarSenha(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    setErroSenha(null)
+    setSucessoSenha(null)
+
+    if (!senhaAtual) {
+      setErroSenha('Informe a senha atual.')
+      return
+    }
+
+    if (novaSenha.length < 8 || !/[a-zA-Z]/.test(novaSenha) || !/\d/.test(novaSenha)) {
+      setErroSenha('A nova senha deve ter ao menos 8 caracteres, com letras e números.')
+      return
+    }
+
+    if (novaSenha !== confirmarSenha) {
+      setErroSenha('A confirmação não corresponde à nova senha.')
+      return
+    }
+
+    setAlterandoSenha(true)
+
+    try {
+      await api.auth.alterarSenha(senhaAtual, novaSenha)
+      setSenhaAtual('')
+      setNovaSenha('')
+      setConfirmarSenha('')
+      setSucessoSenha('Senha alterada com sucesso. Faça login novamente.')
+      // O backend invalida os tokens antigos ao trocar a senha: encerra a sessão.
+      window.setTimeout(() => onLogout(), 1200)
+    } catch (falha) {
+      setErroSenha(
+        falha instanceof Error ? falha.message : 'Não foi possível alterar a senha.',
+      )
+    } finally {
+      setAlterandoSenha(false)
+    }
+  }
+
+  const naoLidas = notificacoesNaoLidas
+
+  // Fecha os popovers ao clicar fora ou pressionar Escape.
+  useEffect(() => {
+    function aoClicar(evento: MouseEvent) {
+      const alvo = evento.target as Node
+      if (buscaRef.current && !buscaRef.current.contains(alvo)) setBuscaAberta(false)
+      if (notificacoesRef.current && !notificacoesRef.current.contains(alvo)) {
+        setNotificacoesAbertas(false)
+      }
+    }
+
+    function aoPressionar(evento: KeyboardEvent) {
+      if (evento.key === 'Escape') {
+        setBuscaAberta(false)
+        setNotificacoesAbertas(false)
+        setMenuAberto(false)
+      }
+    }
+
+    document.addEventListener('mousedown', aoClicar)
+    document.addEventListener('keydown', aoPressionar)
+    return () => {
+      document.removeEventListener('mousedown', aoClicar)
+      document.removeEventListener('keydown', aoPressionar)
+    }
+  }, [])
+
+  // Mantém a seção ativa sincronizada com o hash da URL (deep-link + botão voltar).
+  useEffect(() => {
+    function aoMudarHash() {
+      const destino = secaoDoHash() ?? 'home'
+      // Membro não acessa a seção de equipe.
+      if (destino === 'team' && usuario.perfil !== 'ADMIN') {
+        window.history.replaceState(null, '', '#/home')
+        setSection('home')
+        return
+      }
+      setSection(destino)
+      contentRef.current?.scrollTo(0, 0)
+    }
+
+    aoMudarHash()
+    window.addEventListener('hashchange', aoMudarHash)
+    return () => window.removeEventListener('hashchange', aoMudarHash)
+  }, [usuario.perfil])
+
+  // Carrega as notificações do usuário ao montar e atualiza periodicamente.
+  useEffect(() => {
+    let ativo = true
+
+    async function carregar(silencioso = false) {
+      if (!silencioso) setCarregandoNotificacoes(true)
+      try {
+        const [pagina, contador] = await Promise.all([
+          api.notificacoes.minhas({ limit: 10 }),
+          api.notificacoes.contador(),
+        ])
+        if (ativo) {
+          setNotificacoes(pagina.items)
+          setNotificacoesNaoLidas(contador.nao_lidas)
+        }
+      } catch {
+        // Falha silenciosa: o sino simplesmente fica sem itens.
+      } finally {
+        if (ativo && !silencioso) setCarregandoNotificacoes(false)
+      }
+    }
+
+    void carregar()
+
+    // Polling leve (45s) e atualização ao voltar para a aba.
+    const timer = window.setInterval(() => void carregar(true), 45_000)
+    function aoVoltar() {
+      if (document.visibilityState === 'visible') void carregar(true)
+    }
+    document.addEventListener('visibilitychange', aoVoltar)
+
+    return () => {
+      ativo = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', aoVoltar)
+    }
+  }, [])
+
+  // Busca com debounce para não disparar uma requisição a cada tecla.
+  useEffect(() => {
+    const limpo = termo.trim()
+    // A API exige ao menos 2 caracteres na busca; abaixo disso não há requisição.
+    if (limpo.length < 2) return
+
+    let cancelado = false
+    const timer = window.setTimeout(async () => {
+      setBuscando(true)
+      setErroBusca(null)
+      setBuscaAberta(true)
+
+      try {
+        const resposta = await api.busca(limpo)
+        if (!cancelado) setResultados(resposta.resultados)
+      } catch {
+        if (!cancelado) {
+          setResultados([])
+          setErroBusca('Não foi possível realizar a busca.')
+        }
+      } finally {
+        if (!cancelado) setBuscando(false)
+      }
+    }, 350)
+
+    return () => {
+      cancelado = true
+      window.clearTimeout(timer)
+    }
+  }, [termo])
+
+  function irPara(destino: Section) {
+    setSection(destino)
+    if (window.location.hash !== `#/${destino}`) {
+      window.history.pushState(null, '', `#/${destino}`)
+    }
+    setMenuAberto(false)
+    // Cada módulo começa do topo: sem herdar o scroll do anterior.
+    contentRef.current?.scrollTo(0, 0)
+  }
+
+  /** Impede o recarregamento da página ao submeter a busca. */
+  function submeterBusca(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    if (termo.trim()) setBuscaAberta(true)
+  }
+
+  /** Navega para a seção correspondente ao resultado da busca. */
+  function abrirResultado(resultado: ResultadoBusca) {
+    const destino = secaoDoResultado(resultado.tipo)
+    if (destino) {
+      irPara(destino)
+      // Já no painel: remonta para recarregar os dados.
+      if (destino === 'home' && section === 'home') {
+        setDashboardVersao((valor) => valor + 1)
+      }
+    }
+    setBuscaAberta(false)
+    setTermo('')
+    setResultados([])
+  }
+
+  /** Marca uma notificação como lida e navega para o link, se houver. */
+  async function abrirNotificacao(notificacao: Notificacao) {
+    if (!notificacao.lida) {
+      try {
+        await api.notificacoes.ler(notificacao.id)
+        setNotificacoes((itens) =>
+          itens.map((item) =>
+            item.id === notificacao.id ? { ...item, lida: true } : item,
+          ),
+        )
+        setNotificacoesNaoLidas((valor) => Math.max(0, valor - 1))
+      } catch {
+        // Mesmo se falhar, permitimos a navegação.
+      }
+    }
+
+    const destino = secaoDoLink(notificacao.link)
+    if (destino) irPara(destino)
+    setNotificacoesAbertas(false)
+  }
+
+  /** Marca todas as notificações como lidas. */
+  async function marcarTodasComoLidas() {
+    try {
+      await api.notificacoes.lerTodas()
+      setNotificacoes((itens) => itens.map((item) => ({ ...item, lida: true })))
+      setNotificacoesNaoLidas(0)
+    } catch {
+      // Mantém o estado atual em caso de falha.
+    }
+  }
+
+  /** Remove uma notificação da lista. */
+  async function excluirNotificacao(id: number) {
+    try {
+      const removida = notificacoes.find((item) => item.id === id)
+      await api.notificacoes.remove(id)
+      setNotificacoes((itens) => itens.filter((item) => item.id !== id))
+      if (removida && !removida.lida) {
+        setNotificacoesNaoLidas((valor) => Math.max(0, valor - 1))
+      }
+    } catch {
+      // Mantém o item se a exclusão falhar.
+    }
+  }
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <a className="skip-link" href="#conteudo">
+        Pular para o conteúdo
+      </a>
+
+      {menuAberto && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMenuAberto(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`sidebar${menuAberto ? ' open' : ''}`}>
         <div className="sidebar-brand">
-          <div className="logo-mark">
-            <IconBook size={22} />
+          <div className="logo-mark" aria-hidden="true">
+            <BrandMark size={26} />
           </div>
           <div className="logo-text">
             <strong>Librarium</strong>
-            <span>FOCUS SOLUTIONS</span>
+            <span>Focus Solutions</span>
           </div>
         </div>
 
-        <nav className="sidebar-nav">
-          <span className="sidebar-label">Módulos</span>
-          {nav.map((item) => {
-            const Icon = item.icon
-            return (
-              <button
-                key={item.id}
-                className={`nav-item${section === item.id ? ' active' : ''}`}
-                onClick={() => setSection(item.id)}
-              >
-                <Icon size={19} />
-                <span>{item.label}</span>
-              </button>
-            )
-          })}
+        <nav className="sidebar-nav" aria-label="Navegação principal">
+          <p className="sidebar-label">Módulos</p>
+          <div className="sidebar-nav-list" ref={navListRef}>
+            <div
+              className={`nav-indicator${indicator.ready ? ' ready' : ''}`}
+              aria-hidden="true"
+              style={{
+                transform: `translateY(${indicator.y}px)`,
+                height: `${indicator.h}px`,
+              }}
+            />
+            {visibleNav.map((item) => {
+              const Icone = item.icon
+              const ativo = section === item.id
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    navBtnRefs.current[item.id] = el
+                  }}
+                  type="button"
+                  className={`nav-item${ativo ? ' active' : ''}`}
+                  aria-current={ativo ? 'page' : undefined}
+                  onClick={() => irPara(item.id)}
+                >
+                  <Icone size={15} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </div>
         </nav>
 
         <div className="sidebar-foot">
-          <div className="sidebar-user">
-            <span className="avatar">{initial}</span>
-            <div className="sidebar-user-info">
-              <strong>{user}</strong>
-              <span>Administrador</span>
-            </div>
-          </div>
-          <button className="logout-btn" onClick={onLogout}>
-            <IconLogout size={18} />
-            <span>Logout</span>
+          <button
+            type="button"
+            className="sidebar-user"
+            title="Editar meu perfil"
+            onClick={abrirPerfil}
+          >
+            <span className="sidebar-avatar" aria-hidden="true">
+              {inicial}
+            </span>
+            <span className="sidebar-user-info">
+              <strong>{usuario.nome_completo}</strong>
+              <span>{usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}</span>
+            </span>
+          </button>
+          <button type="button" className="logout-btn" onClick={onLogout}>
+            <IconLogout size={16} />
+            <span>Sair</span>
           </button>
         </div>
       </aside>
 
       <div className="shell-main">
-        <header className="topbar">
-          <div className="topbar-title">
-            <h1>{meta[section].title}</h1>
-            <p>{meta[section].subtitle}</p>
+        <header className={`topbar${section === 'home' ? ' topbar-home' : ''}`}>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="Abrir navegação"
+              aria-expanded={menuAberto}
+              onClick={() => setMenuAberto((v) => !v)}
+            >
+              <BrandMark size={18} />
+              <span>Menu</span>
+            </button>
+
+            {section !== 'home' && (
+              <div className="topbar-title">
+                <h1>{meta[section].title}</h1>
+                <p>{meta[section].subtitle}</p>
+              </div>
+            )}
           </div>
 
           <div className="topbar-actions">
-            <label className="search-bar">
-              <IconSearch size={17} />
-              <input type="text" placeholder={meta[section].placeholder} />
-              <kbd>Ctrl K</kbd>
-            </label>
-            <button className="icon-btn" aria-label="Notificações">
-              <IconBell size={19} />
-              <i className="icon-btn-dot" />
-            </button>
+            <div className="search-wrapper" ref={buscaRef}>
+              <form className="search-bar" onSubmit={submeterBusca}>
+                <IconSearch size={16} />
+                <input
+                  ref={buscaInputRef}
+                  type="search"
+                  placeholder={meta[section].placeholder}
+                  value={termo}
+                  onChange={(evento) => {
+                    const valor = evento.target.value
+                    setTermo(valor)
+                    const limpo = valor.trim()
+                    if (limpo.length < 2) {
+                      setResultados([])
+                      setBuscaAberta(false)
+                      setErroBusca(null)
+                      setBuscando(false)
+                    }
+                  }}
+                  onFocus={() => {
+                    if (termo.trim().length >= 2) setBuscaAberta(true)
+                  }}
+                  aria-label="Busca global"
+                  maxLength={100}
+                />
+                <kbd>Ctrl K</kbd>
+              </form>
+
+              {buscaAberta && (
+                <div className="search-results" role="listbox">
+                  {buscando && (
+                    <div className="search-status">
+                      <span className="spinner" /> Buscando...
+                    </div>
+                  )}
+                  {!buscando && erroBusca && (
+                    <div className="search-status">{erroBusca}</div>
+                  )}
+                  {!buscando && !erroBusca && resultados.length === 0 && (
+                    <div className="search-status">Nenhum resultado encontrado.</div>
+                  )}
+                  {!buscando &&
+                    resultados.map((resultado) => (
+                      <button
+                        type="button"
+                        className="search-result"
+                        key={`${resultado.tipo}-${resultado.id}`}
+                        onClick={() => abrirResultado(resultado)}
+                        role="option"
+                      >
+                        <span className="search-result-type">{resultado.tipo}</span>
+                        <span className="search-result-body">
+                          <strong>{resultado.titulo}</strong>
+                          {resultado.descricao && <span>{resultado.descricao}</span>}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div className="notifications-wrapper" ref={notificacoesRef}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Notificações"
+                aria-expanded={notificacoesAbertas}
+                onClick={() => setNotificacoesAbertas((valor) => !valor)}
+              >
+                <IconBell size={18} />
+                {naoLidas > 0 && <i className="icon-btn-dot" />}
+              </button>
+
+              {notificacoesAbertas && (
+                <div className="notifications-pop">
+                  <div className="notifications-head">
+                    <div>
+                      <strong>Notificações</strong>
+                      <span className="muted">{naoLidas} não lida(s)</span>
+                    </div>
+                    {naoLidas > 0 && (
+                      <button type="button" className="link" onClick={marcarTodasComoLidas}>
+                        <IconCheck size={14} /> Marcar todas
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="notifications-list">
+                    {carregandoNotificacoes && (
+                      <div className="search-status">
+                        <span className="spinner" /> Carregando...
+                      </div>
+                    )}
+                    {!carregandoNotificacoes && notificacoes.length === 0 && (
+                      <div className="search-status">Nenhuma notificação.</div>
+                    )}
+                    {!carregandoNotificacoes &&
+                      notificacoes.map((notificacao) => (
+                        <div
+                          className={`notification-item${notificacao.lida ? '' : ' unread'}`}
+                          key={notificacao.id}
+                        >
+                          <button
+                            type="button"
+                            className="notification-body"
+                            onClick={() => abrirNotificacao(notificacao)}
+                          >
+                            <strong>{notificacao.titulo}</strong>
+                            <span>{notificacao.mensagem}</span>
+                            <em>{dataCurta(notificacao.data_criacao)}</em>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn sm danger"
+                            aria-label="Excluir notificação"
+                            onClick={() => excluirNotificacao(notificacao.id)}
+                          >
+                            <IconTrash size={14} />
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+
+                  <div className="notifications-foot">
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        setNotificacoesAbertas(false)
+                        if (section === 'home') {
+                          setDashboardVersao((valor) => valor + 1)
+                        } else {
+                          irPara('home')
+                        }
+                      }}
+                    >
+                      <IconRefresh size={14} /> Ir ao painel
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn sm"
+                      aria-label="Fechar notificações"
+                      onClick={() => setNotificacoesAbertas(false)}
+                    >
+                      <IconX size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <ThemePicker />
-            <span className="avatar">{initial}</span>
+            <button
+              type="button"
+              className="avatar avatar-btn"
+              title="Editar meu perfil"
+              onClick={abrirPerfil}
+            >
+              {inicial}
+            </button>
           </div>
         </header>
 
-        <main className="content">
-          {section === 'home' && <Dashboard user={user} onNavigate={setSection} />}
-          {section === 'files' && <Librarium />}
-          {section === 'calendar' && <CalendarView />}
-          {section === 'backlogs' && <Backlogs />}
-          {section === 'chatbots' && <Chatbots />}
-          {section === 'notebooks' && <Notebooks />}
+        <main className="content" id="conteudo" tabIndex={-1} ref={contentRef}>
+          {/* key={section} remonta o boundary ao trocar de módulo, limpando erros antigos. */}
+          <ErrorBoundary key={section}>
+            {section === 'home' && (
+              <Dashboard
+                key={dashboardVersao}
+                usuario={usuario}
+                onNavigate={irPara}
+              />
+            )}
+            {section === 'files' && <Librarium usuario={usuario} />}
+            {section === 'calendar' && <CalendarView usuario={usuario} />}
+            {section === 'mensalidades' && <Mensalidades usuario={usuario} />}
+            {section === 'backlogs' && <Backlogs usuario={usuario} />}
+            {section === 'chatbots' && <Chatbots usuario={usuario} />}
+            {section === 'notebooks' && <Notebooks usuario={usuario} />}
+            {section === 'team' && <Team usuario={usuario} />}
+          </ErrorBoundary>
         </main>
       </div>
+
+      {perfilAberto && (
+        <Modal titulo="Meu perfil" onClose={() => setPerfilAberto(false)}>
+          <form className="form-grid" onSubmit={salvarPerfil}>
+            <label className="field">
+              <span>Nome completo</span>
+              <input
+                type="text"
+                value={perfilNome}
+                onChange={(evento) => setPerfilNome(evento.target.value)}
+                placeholder="Seu nome"
+                maxLength={150}
+              />
+            </label>
+
+            <label className="field">
+              <span>Cargo</span>
+              <input
+                type="text"
+                value={perfilCargo}
+                onChange={(evento) => setPerfilCargo(evento.target.value)}
+                placeholder="Opcional"
+                maxLength={100}
+              />
+            </label>
+
+            <label className="field">
+              <span>E-mail</span>
+              <input type="email" value={usuario.email} disabled />
+            </label>
+
+            <label className="field">
+              <span>Perfil de acesso</span>
+              <input
+                type="text"
+                value={usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}
+                disabled
+              />
+            </label>
+
+            {erroPerfil && <div className="form-error">{erroPerfil}</div>}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setPerfilAberto(false)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn-primary" disabled={salvandoPerfil}>
+                {salvandoPerfil ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            </div>
+          </form>
+
+          <div className="form-divider">
+            <span>Alterar senha</span>
+          </div>
+
+          <form className="form-grid" onSubmit={alterarSenha}>
+            <label className="field">
+              <span>Senha atual</span>
+              <input
+                type="password"
+                value={senhaAtual}
+                onChange={(evento) => setSenhaAtual(evento.target.value)}
+                placeholder="Sua senha atual"
+              />
+            </label>
+
+            <div className="form-row">
+              <label className="field">
+                <span>Nova senha</span>
+                <input
+                  type="password"
+                  value={novaSenha}
+                  onChange={(evento) => setNovaSenha(evento.target.value)}
+                  placeholder="Mínimo 8 caracteres"
+                  maxLength={128}
+                />
+              </label>
+
+              <label className="field">
+                <span>Confirmar nova senha</span>
+                <input
+                  type="password"
+                  value={confirmarSenha}
+                  onChange={(evento) => setConfirmarSenha(evento.target.value)}
+                  placeholder="Repita a nova senha"
+                />
+              </label>
+            </div>
+
+            {erroSenha && <div className="form-error">{erroSenha}</div>}
+            {sucessoSenha && <div className="form-success">{sucessoSenha}</div>}
+
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={alterandoSenha}
+              >
+                {alterandoSenha ? 'Alterando...' : 'Alterar senha'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      <Toast />
     </div>
   )
 }

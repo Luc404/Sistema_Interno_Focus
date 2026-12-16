@@ -1,13 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties } from 'react'
-import { applyTheme, readStoredTheme, THEMES } from '../theme'
-import type { Mode, StoredTheme, ThemeName } from '../theme'
+import {
+  CURSOR_PRESETS,
+  getCursorSettings,
+  resolveCursorColors,
+  setCursorSettings,
+  subscribeCursor,
+} from '../cursor'
+import { getTheme, setTheme, subscribeTheme, THEMES } from '../theme'
+import type { Mode, ThemeName } from '../theme'
 import { IconCheck, IconMoon, IconPalette, IconSun } from './icons'
 
 export default function ThemePicker() {
-  const [theme, setTheme] = useState<StoredTheme>(() => readStoredTheme())
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const cursor = useSyncExternalStore(
+    subscribeCursor,
+    getCursorSettings,
+    getCursorSettings,
+  )
 
   useEffect(() => {
     function onPointerDown(e: MouseEvent) {
@@ -27,20 +39,16 @@ export default function ThemePicker() {
   }, [])
 
   function select(name: ThemeName) {
-    const next = { ...theme, name }
-    setTheme(next)
-    applyTheme(next)
+    setTheme({ ...theme, name })
   }
 
   function setMode(mode: Mode) {
-    const next = { ...theme, mode }
-    setTheme(next)
-    applyTheme(next)
+    setTheme({ ...theme, mode })
   }
 
   return (
     <div className="theme-picker" ref={rootRef}>
-      <button className="icon-btn" aria-label="Tema" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="icon-btn" aria-label="Tema" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <IconPalette size={19} />
       </button>
       {open && (
@@ -50,8 +58,9 @@ export default function ThemePicker() {
             {THEMES.map((t) => (
               <button
                 key={t.id}
+                type="button"
                 className={`theme-swatch${theme.name === t.id ? ' active' : ''}`}
-                style={{ '--swatch': t.brand } as CSSProperties}
+                style={{ '--swatch': t.brand, '--swatch-ink': t.onAccent } as CSSProperties}
                 title={t.label}
                 aria-label={t.label}
                 onClick={() => select(t.id)}
@@ -82,6 +91,51 @@ export default function ThemePicker() {
               </button>
             </div>
           </div>
+
+          <div className="theme-picker-divider" />
+          <p className="theme-picker-label">Cursor</p>
+          <div className="cursor-row">
+            <span>Rastro luminoso</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={cursor.enabled}
+              aria-label="Ativar rastro luminoso"
+              className={`switch${cursor.enabled ? ' on' : ''}`}
+              onClick={() => setCursorSettings({ enabled: !cursor.enabled })}
+            >
+              <i />
+            </button>
+          </div>
+          <div className="cursor-swatches" role="group" aria-label="Cor do cursor">
+            {CURSOR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`cursor-swatch${cursor.preset === preset.id ? ' active' : ''}`}
+                style={{ '--swatch-hot': resolveCursorColors(preset.id)[0] } as CSSProperties}
+                title={preset.label}
+                aria-label={preset.label}
+                aria-pressed={cursor.preset === preset.id}
+                onClick={() => setCursorSettings({ preset: preset.id })}
+              >
+                {cursor.preset === preset.id && <IconCheck size={12} />}
+              </button>
+            ))}
+          </div>
+          <label className="cursor-intensity">
+            <span>Intensidade</span>
+            <input
+              type="range"
+              min="0.5"
+              max="1.8"
+              step="0.1"
+              value={cursor.intensity}
+              onChange={(evento) =>
+                setCursorSettings({ intensity: Number(evento.target.value) })
+              }
+            />
+          </label>
         </div>
       )}
     </div>

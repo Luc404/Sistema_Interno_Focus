@@ -2,6 +2,100 @@ import type { ReactNode, SVGProps } from 'react'
 
 export type IconProps = SVGProps<SVGSVGElement> & { size?: number }
 
+/** Marca geométrica do Librarium: quadrado com quarto de círculo recortado (forma o "L" e uma lombada). */
+export const BrandMark = ({ size = 24, ...rest }: IconProps) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+    {...rest}
+  >
+    <path d="M2 2H10A12 12 0 0 0 22 14V22H2V2Z" />
+  </svg>
+)
+
+function Solid({ size = 18, children, ...rest }: IconProps & { children: ReactNode }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden="true"
+      {...rest}
+    >
+      {children}
+    </svg>
+  )
+}
+
+/* Ícones geométricos sólidos — um por módulo (concretismo) */
+
+/** Painel / Início: quadrado sólido */
+export const GeoHome = (p: IconProps) => (
+  <Solid {...p}>
+    <rect x="3" y="3" width="14" height="14" />
+  </Solid>
+)
+
+/** Arquivos / Librarium: duas lombadas verticais */
+export const GeoFiles = (p: IconProps) => (
+  <Solid {...p}>
+    <rect x="3" y="3" width="5" height="14" />
+    <rect x="10" y="3" width="7" height="14" />
+  </Solid>
+)
+
+/** Agenda: círculo sólido */
+export const GeoCalendar = (p: IconProps) => (
+  <Solid {...p}>
+    <circle cx="10" cy="10" r="7" />
+  </Solid>
+)
+
+/** Mensalidades: meio-círculo sólido */
+export const GeoBilling = (p: IconProps) => (
+  <Solid {...p}>
+    <path d="M3 14A7 7 0 0 1 17 14H3Z" />
+    <rect x="3" y="15.5" width="14" height="1.5" />
+  </Solid>
+)
+
+/** Backlog: três barras horizontais sólidas */
+export const GeoBacklog = (p: IconProps) => (
+  <Solid {...p}>
+    <rect x="3" y="3.5" width="14" height="3" />
+    <rect x="3" y="8.5" width="10.5" height="3" />
+    <rect x="3" y="13.5" width="7" height="3" />
+  </Solid>
+)
+
+/** Notebooks: quadrado com canto cortado */
+export const GeoNotebooks = (p: IconProps) => (
+  <Solid {...p}>
+    <path d="M3 3H13L17 7V17H3V3Z" />
+  </Solid>
+)
+
+/** Assistente IA / Chatbots: losango sólido */
+export const GeoChatbots = (p: IconProps) => (
+  <Solid {...p}>
+    <polygon points="10,2 18,10 10,18 2,10" />
+  </Solid>
+)
+
+/** Equipe: dois círculos sólidos sobrepostos / em par */
+export const GeoTeam = (p: IconProps) => (
+  <Solid {...p}>
+    <circle cx="7.5" cy="7" r="3.5" />
+    <path d="M2 17A5.5 5.5 0 0 1 13 17H2Z" />
+    <circle cx="14.5" cy="8.5" r="2.5" />
+    <path d="M13.5 17A4 4 0 0 1 18 13.5V17H13.5Z" />
+  </Solid>
+)
+
 function S({ size = 18, children, ...rest }: IconProps & { children: ReactNode }) {
   return (
     <svg
@@ -247,6 +341,13 @@ export const IconTrash = (p: IconProps) => (
     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
     <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
     <path d="M10 11v6M14 11v6" />
+  </S>
+)
+
+export const IconEdit = (p: IconProps) => (
+  <S {...p}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
   </S>
 )
 
