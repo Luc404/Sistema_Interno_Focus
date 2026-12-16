@@ -1,16 +1,13 @@
-/**
- * Notebooks
- *
- * Documentação interna agrupada por categoria. O filtro de grupo e a busca
- * local são aplicados em memória sobre a página carregada da API, enquanto
- * criação/edição/exclusão recarregam a lista via `versao`.
- */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
 import type { Notebook, NotebookPayload, Usuario } from '../api/types'
 import Modal from './Modal'
+import ConfirmModal from './ConfirmModal'
+import Markdown from './Markdown'
+import Skeleton from './Skeleton'
 import {
+  IconChevronRight,
   IconExternal,
   IconNotebook,
   IconPlus,
@@ -25,36 +22,19 @@ interface NotebooksProps {
   usuario: Usuario
 }
 
-/**
- * Converte um erro desconhecido em mensagem legível.
- *
- * @param erro Erro capturado em uma requisição.
- * @param padrao Mensagem para falhas de rede.
- * @returns Texto seguro para exibição.
- */
+/** Converte um erro desconhecido em mensagem legível. */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/**
- * Traduz os grupos padrão para rótulos mais amigáveis.
- * Grupos customizados criados pelos usuários são exibidos como estão.
- *
- * @param grupo Valor bruto persistido no notebook.
- * @returns Rótulo legível em português.
- */
+/** Traduz os grupos padrão para rótulos mais amigáveis. */
 function rotuloGrupo(grupo: string): string {
   if (grupo === 'PERSONAL NOTES') return 'Notas pessoais'
   if (grupo === 'ENGINEERING DOCS') return 'Docs de engenharia'
   return grupo
 }
 
-/**
- * Formata a data de atualização do notebook.
- *
- * @param iso Data ISO devolvida pela API.
- * @returns Data e hora abreviadas em português.
- */
+/** Formata a data de atualização do notebook. */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleString('pt-BR', {
     day: '2-digit',
@@ -65,13 +45,7 @@ function formatarData(iso: string): string {
   })
 }
 
-/**
- * Separa a string de tags em uma lista limpa.
- * O backend armazena tags como texto separado por vírgulas.
- *
- * @param tags Conteúdo bruto do campo `tags`.
- * @returns Lista de tags sem espaços nas extremidades.
- */
+/** Separa a string de tags em uma lista limpa. */
 function separarTags(tags: string | null): string[] {
   if (!tags) return []
   return tags
@@ -102,9 +76,17 @@ export default function Notebooks({ usuario }: NotebooksProps) {
   const [salvando, setSalvando] = useState(false)
   const [erroFormulario, setErroFormulario] = useState<string | null>(null)
 
+  // Confirmação de exclusão de notebook (substitui o window.confirm)
+  const [notebookExcluindo, setNotebookExcluindo] = useState<Notebook | null>(null)
+
+  // Paginação (skip/limit)
+  const LIMITE = 10
+  const [pagina, setPagina] = useState(1)
+  const [total, setTotal] = useState(0)
+
   const ehAdmin = usuario.perfil === 'ADMIN'
 
-  // Carrega todos os notebooks; a busca e o filtro de grupo são locais.
+  // Carrega os notebooks paginados; a busca e o filtro de grupo são locais.
   useEffect(() => {
     let ativo = true
 
@@ -113,15 +95,19 @@ export default function Notebooks({ usuario }: NotebooksProps) {
       setErro(null)
 
       try {
-        const pagina = await api.notebooks.list({ limit: 500 })
+        const paginaAtual = await api.notebooks.list({
+          skip: (pagina - 1) * LIMITE,
+          limit: LIMITE,
+        })
         if (!ativo) return
 
-        setNotebooks(pagina.items)
+        setNotebooks(paginaAtual.items)
+        setTotal(paginaAtual.total)
         setSelecionadoId((atual) => {
-          if (atual && pagina.items.some((notebook) => notebook.id === atual)) {
+          if (atual && paginaAtual.items.some((notebook) => notebook.id === atual)) {
             return atual
           }
-          return pagina.items[0]?.id ?? null
+          return paginaAtual.items[0]?.id ?? null
         })
       } catch (falha) {
         if (ativo) {
@@ -136,7 +122,7 @@ export default function Notebooks({ usuario }: NotebooksProps) {
     return () => {
       ativo = false
     }
-  }, [versao])
+  }, [versao, pagina])
 
   const grupos = Array.from(new Set(notebooks.map((notebook) => notebook.grupo)))
 
@@ -233,16 +219,28 @@ export default function Notebooks({ usuario }: NotebooksProps) {
     }
   }
 
-  /** Exclui o notebook selecionado. */
+  /** Exclui o notebook selecionado após confirmação (modal customizado). */
   async function excluirNotebook(notebook: Notebook) {
-    if (!window.confirm(`Excluir o notebook "${notebook.titulo}"?`)) return
+    setNotebookExcluindo(notebook)
+  }
+
+  /** Executa a exclusão confirmada do notebook. */
+  async function confirmarExclusaoNotebook() {
+    if (!notebookExcluindo) return
 
     try {
-      await api.notebooks.remove(notebook.id)
+      await api.notebooks.remove(notebookExcluindo.id)
+      setNotebookExcluindo(null)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível excluir o notebook.'))
+      setNotebookExcluindo(null)
     }
+  }
+
+  /** Cancela a exclusão do notebook. */
+  function cancelarExclusaoNotebook() {
+    setNotebookExcluindo(null)
   }
 
   return (
@@ -287,7 +285,16 @@ export default function Notebooks({ usuario }: NotebooksProps) {
 
       <div className="notebooks-grid">
         <aside className="panel nb-list-panel">
-          {carregando && <div className="nb-empty muted">Carregando notebooks...</div>}
+          {carregando &&
+            Array.from({ length: 4 }, (_, indice) => (
+              <div className="nb-row" key={`esqueleto-${indice}`} aria-hidden="true">
+                <Skeleton avatar />
+                <span className="nb-row-body">
+                  <Skeleton largura="media" />
+                  <Skeleton largura="curta" />
+                </span>
+              </div>
+            ))}
           {!carregando && visiveis.length === 0 && (
             <div className="nb-empty muted">
               Nenhum notebook encontrado neste filtro.
@@ -310,6 +317,30 @@ export default function Notebooks({ usuario }: NotebooksProps) {
                 </span>
               </button>
             ))}
+
+          {!carregando && total > 0 && (
+            <div className="pagination compact">
+              <button
+                className="btn-ghost sm"
+                disabled={pagina === 1 || carregando}
+                onClick={() => setPagina((atual) => atual - 1)}
+                aria-label="Página anterior"
+              >
+                <IconChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+              </button>
+              <span>
+                {(pagina - 1) * LIMITE + 1}–{Math.min(pagina * LIMITE, total)} de {total}
+              </span>
+              <button
+                className="btn-ghost sm"
+                disabled={pagina * LIMITE >= total || carregando}
+                onClick={() => setPagina((atual) => atual + 1)}
+                aria-label="Próxima página"
+              >
+                <IconChevronRight size={14} />
+              </button>
+            </div>
+          )}
         </aside>
 
         <article className="panel nb-viewer">
@@ -368,9 +399,7 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               </div>
 
               <div className="nb-content">
-                {selecionado.conteudo.split(/\n{2,}/).map((paragrafo, indice) => (
-                  <p key={indice}>{paragrafo}</p>
-                ))}
+                <Markdown texto={selecionado.conteudo} />
               </div>
             </>
           )}
@@ -390,9 +419,6 @@ export default function Notebooks({ usuario }: NotebooksProps) {
                   type="text"
                   list="grupos-notebook"
                   value={grupo}
-                  minLength={2}
-                  maxLength={120}
-                  required
                   onChange={(evento) => setGrupo(evento.target.value)}
                   placeholder="PERSONAL NOTES"
                 />
@@ -408,7 +434,6 @@ export default function Notebooks({ usuario }: NotebooksProps) {
                 <input
                   type="text"
                   value={tags}
-                  maxLength={255}
                   onChange={(evento) => setTags(evento.target.value)}
                   placeholder="Backend, FastAPI"
                 />
@@ -420,9 +445,6 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <input
                 type="text"
                 value={titulo}
-                minLength={2}
-                maxLength={200}
-                required
                 onChange={(evento) => setTitulo(evento.target.value)}
                 placeholder="Ex.: Guia de deploy"
               />
@@ -433,7 +455,6 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <input
                 type="text"
                 value={subtitulo}
-                maxLength={255}
                 onChange={(evento) => setSubtitulo(evento.target.value)}
                 placeholder="Opcional"
               />
@@ -444,8 +465,6 @@ export default function Notebooks({ usuario }: NotebooksProps) {
               <textarea
                 rows={10}
                 value={conteudo}
-                minLength={1}
-                required
                 onChange={(evento) => setConteudo(evento.target.value)}
                 placeholder="Escreva o conteúdo do notebook..."
               />
@@ -471,6 +490,17 @@ export default function Notebooks({ usuario }: NotebooksProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {notebookExcluindo && (
+        <ConfirmModal
+          titulo="Excluir notebook"
+          mensagem={`Tem certeza que deseja excluir o notebook "${notebookExcluindo.titulo}"? Esta ação não pode ser desfeita.`}
+          tipo="exclusao"
+          textoConfirmar="Excluir"
+          onConfirmar={confirmarExclusaoNotebook}
+          onCancelar={cancelarExclusaoNotebook}
+        />
       )}
     </div>
   )

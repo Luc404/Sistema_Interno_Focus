@@ -1,51 +1,35 @@
-/**
- * ThemePicker
- *
- * Seletor de tema da interface. Permite escolher a cor de destaque (paleta)
- * e alternar entre os modos claro e escuro. O tema escolhido é persistido e
- * aplicado globalmente pelos helpers do módulo `../theme`.
- */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties } from 'react'
-import { applyTheme, readStoredTheme, THEMES } from '../theme'
-import type { Mode, StoredTheme, ThemeName } from '../theme'
+import {
+  CURSOR_PRESETS,
+  getCursorSettings,
+  resolveCursorColors,
+  setCursorSettings,
+  subscribeCursor,
+} from '../cursor'
+import { getTheme, setTheme, subscribeTheme, THEMES } from '../theme'
+import type { Mode, ThemeName } from '../theme'
 import { IconCheck, IconMoon, IconPalette, IconSun } from './icons'
 
-/**
- * Botão/popover de configuração de tema.
- *
- * @returns Elemento JSX com o botão de tema e o painel de opções quando aberto.
- */
 export default function ThemePicker() {
-  // Inicializa o estado com o tema salvo (localStorage) por meio de lazy initializer.
-  const [theme, setTheme] = useState<StoredTheme>(() => readStoredTheme())
-  // Controla a visibilidade do popover de opções.
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme)
   const [open, setOpen] = useState(false)
-  // Referência ao container para detectar cliques fora do popover.
   const rootRef = useRef<HTMLDivElement>(null)
+  const cursor = useSyncExternalStore(
+    subscribeCursor,
+    getCursorSettings,
+    getCursorSettings,
+  )
 
-  // Fecha o popover ao clicar fora dele ou ao pressionar Escape.
   useEffect(() => {
-    /**
-     * Detecta cliques no documento e fecha o popover se o alvo estiver fora
-     * do container do seletor de tema.
-     *
-     * @param e Evento de mouse disparado no documento.
-     */
     function onPointerDown(e: MouseEvent) {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
-    /**
-     * Fecha o popover quando a tecla Escape é pressionada.
-     *
-     * @param e Evento de teclado disparado no documento.
-     */
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') setOpen(false)
     }
-    // Listeners globais registrados ao montar e removidos ao desmontar.
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
     return () => {
@@ -54,51 +38,33 @@ export default function ThemePicker() {
     }
   }, [])
 
-  /**
-   * Aplica uma nova paleta de cores mantendo o modo atual.
-   *
-   * @param name Identificador do tema (paleta) selecionado.
-   */
   function select(name: ThemeName) {
-    const next = { ...theme, name }
-    setTheme(next)
-    applyTheme(next)
+    setTheme({ ...theme, name })
   }
 
-  /**
-   * Alterna o modo claro/escuro mantendo a paleta atual.
-   *
-   * @param mode Modo de exibição desejado (`light` ou `dark`).
-   */
   function setMode(mode: Mode) {
-    const next = { ...theme, mode }
-    setTheme(next)
-    applyTheme(next)
+    setTheme({ ...theme, mode })
   }
 
   return (
     <div className="theme-picker" ref={rootRef}>
-      {/* Botão que abre/fecha o popover; aria-expanded reflete o estado. */}
-      <button className="icon-btn" aria-label="Tema" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="icon-btn" aria-label="Tema" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <IconPalette size={19} />
       </button>
       {open && (
-        // Popover com as opções de paleta e modo de exibição.
         <div className="theme-picker-pop" role="menu">
           <p className="theme-picker-label">Cor de destaque</p>
           <div className="theme-swatches">
             {THEMES.map((t) => (
               <button
                 key={t.id}
-                // Destaca visualmente a paleta atualmente ativa.
+                type="button"
                 className={`theme-swatch${theme.name === t.id ? ' active' : ''}`}
-                // Define a cor da amostra via variável CSS customizada.
-                style={{ '--swatch': t.brand } as CSSProperties}
+                style={{ '--swatch': t.brand, '--swatch-ink': t.onAccent } as CSSProperties}
                 title={t.label}
                 aria-label={t.label}
                 onClick={() => select(t.id)}
               >
-                {/* Ícone de confirmação apenas na paleta selecionada. */}
                 {theme.name === t.id && <IconCheck size={14} />}
               </button>
             ))}
@@ -107,7 +73,6 @@ export default function ThemePicker() {
           <div className="theme-mode-row">
             <span>Modo</span>
             <div className="theme-mode-toggle">
-              {/* Alterna para o modo claro. */}
               <button
                 type="button"
                 className={theme.mode === 'light' ? 'active' : ''}
@@ -116,7 +81,6 @@ export default function ThemePicker() {
                 <IconSun size={15} />
                 Claro
               </button>
-              {/* Alterna para o modo escuro. */}
               <button
                 type="button"
                 className={theme.mode === 'dark' ? 'active' : ''}
@@ -127,6 +91,51 @@ export default function ThemePicker() {
               </button>
             </div>
           </div>
+
+          <div className="theme-picker-divider" />
+          <p className="theme-picker-label">Cursor</p>
+          <div className="cursor-row">
+            <span>Rastro luminoso</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={cursor.enabled}
+              aria-label="Ativar rastro luminoso"
+              className={`switch${cursor.enabled ? ' on' : ''}`}
+              onClick={() => setCursorSettings({ enabled: !cursor.enabled })}
+            >
+              <i />
+            </button>
+          </div>
+          <div className="cursor-swatches" role="group" aria-label="Cor do cursor">
+            {CURSOR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`cursor-swatch${cursor.preset === preset.id ? ' active' : ''}`}
+                style={{ '--swatch-hot': resolveCursorColors(preset.id)[0] } as CSSProperties}
+                title={preset.label}
+                aria-label={preset.label}
+                aria-pressed={cursor.preset === preset.id}
+                onClick={() => setCursorSettings({ preset: preset.id })}
+              >
+                {cursor.preset === preset.id && <IconCheck size={12} />}
+              </button>
+            ))}
+          </div>
+          <label className="cursor-intensity">
+            <span>Intensidade</span>
+            <input
+              type="range"
+              min="0.5"
+              max="1.8"
+              step="0.1"
+              value={cursor.intensity}
+              onChange={(evento) =>
+                setCursorSettings({ intensity: Number(evento.target.value) })
+              }
+            />
+          </label>
         </div>
       )}
     </div>

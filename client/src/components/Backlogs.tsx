@@ -1,11 +1,3 @@
-/**
- * Backlogs.tsx
- *
- * Responsabilidade: exibir e gerenciar o backlog do sistema em formato de
- * kanban, com três colunas de status (pendente, em andamento e concluído).
- * Permite filtrar por tipo/prioridade, buscar por texto, criar, editar,
- * excluir e mover itens entre colunas via arrastar-e-soltar ou seletor.
- */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
@@ -19,7 +11,16 @@ import type {
   Usuario,
 } from '../api/types'
 import Modal from './Modal'
-import { IconAlert, IconPlus, IconTag, IconTrash, IconUsers } from './icons'
+import ConfirmModal from './ConfirmModal'
+import Skeleton from './Skeleton'
+import {
+  IconAlert,
+  IconChevronRight,
+  IconPlus,
+  IconTag,
+  IconTrash,
+  IconUsers,
+} from './icons'
 
 interface BacklogsProps {
   /** Usuário autenticado, usado para ações de edição/exclusão. */
@@ -43,47 +44,23 @@ const tipos: { id: TipoBacklog | 'TODOS'; rotulo: string }[] = [
 
 const prioridades: PrioridadeBacklog[] = ['ALTA', 'MEDIA', 'BAIXA']
 
-/**
- * Converte um erro desconhecido em mensagem legível.
- *
- * @param erro Erro capturado em uma requisição.
- * @param padrao Mensagem para falhas de rede.
- * @returns Texto seguro para exibição.
- */
+/** Converte um erro desconhecido em mensagem legível. */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/**
- * Rótulo amigável do tipo do item.
- * O array `tipos` usa plurais para os filtros; removemos o "s" no item.
- *
- * @param tipo Tipo persistido no backlog.
- * @returns Rótulo no singular.
- */
+/** Rótulo amigável do tipo do item. */
 function rotuloTipo(tipo: TipoBacklog): string {
   const encontrado = tipos.find((item) => item.id === tipo)
   return encontrado?.rotulo.replace(/s$/, '') ?? tipo
 }
 
-/**
- * Rótulo amigável da prioridade.
- * O backend usa `MEDIA` sem acento; a interface exige `MÉDIA`.
- *
- * @param prioridade Prioridade persistida no item.
- * @returns Prioridade acentuada.
- */
+/** Rótulo amigável da prioridade. */
 function rotuloPrioridade(prioridade: PrioridadeBacklog): string {
   return prioridade === 'MEDIA' ? 'MÉDIA' : prioridade
 }
 
-/**
- * Classe de cor da prioridade.
- * Vermelho = atenção imediata, âmbar = normal, verde = baixa.
- *
- * @param prioridade Prioridade persistida no item.
- * @returns Sufixo da classe `pill-*`.
- */
+/** Classe de cor da prioridade. */
 function classePrioridade(prioridade: PrioridadeBacklog): string {
   if (prioridade === 'ALTA') return 'red'
   if (prioridade === 'MEDIA') return 'amber'
@@ -120,6 +97,14 @@ export default function Backlogs({ usuario }: BacklogsProps) {
   const [salvando, setSalvando] = useState(false)
   const [erroFormulario, setErroFormulario] = useState<string | null>(null)
 
+  // Confirmação de exclusão de item (substitui o window.confirm)
+  const [itemExcluindo, setItemExcluindo] = useState<BacklogItem | null>(null)
+
+  // Paginação (skip/limit)
+  const LIMITE = 10
+  const [pagina, setPagina] = useState(1)
+  const [total, setTotal] = useState(0)
+
   const ehAdmin = usuario.perfil === 'ADMIN'
 
   // Carrega itens e setores. Os filtros são aplicados localmente para manter
@@ -133,12 +118,13 @@ export default function Backlogs({ usuario }: BacklogsProps) {
 
       try {
         const [paginaItens, paginaSetores] = await Promise.all([
-          api.backlog.list({ limit: 500 }),
+          api.backlog.list({ skip: (pagina - 1) * LIMITE, limit: LIMITE }),
           api.setores.list({ limit: 200 }),
         ])
 
         if (ativo) {
           setItens(paginaItens.items)
+          setTotal(paginaItens.total)
           setSetores(paginaSetores.items)
         }
       } catch (falha) {
@@ -154,7 +140,7 @@ export default function Backlogs({ usuario }: BacklogsProps) {
     return () => {
       ativo = false
     }
-  }, [versao])
+  }, [versao, pagina])
 
   const itensFiltrados = itens.filter((item) => {
     const combinaTipo = filtroTipo === 'TODOS' || item.tipo === filtroTipo
@@ -168,6 +154,11 @@ export default function Backlogs({ usuario }: BacklogsProps) {
 
     return combinaTipo && combinaPrioridade && combinaBusca
   })
+
+  // Com filtro local ativo, a paginação do servidor não corresponde ao que o
+  // kanban mostra: o rodapé passa a reportar a lista filtrada.
+  const filtroAtivo =
+    filtroTipo !== 'TODOS' || filtroPrioridade !== 'TODAS' || busca.length > 0
 
   /** Aplica a busca digitada. */
   function submeterBusca(evento: FormEvent<HTMLFormElement>) {
@@ -264,16 +255,28 @@ export default function Backlogs({ usuario }: BacklogsProps) {
     }
   }
 
-  /** Exclui um item após confirmação. */
+  /** Exclui um item após confirmação (modal customizado). */
   async function excluirItem(item: BacklogItem) {
-    if (!window.confirm(`Excluir o item "${item.titulo}"?`)) return
+    setItemExcluindo(item)
+  }
+
+  /** Executa a exclusão confirmada do item. */
+  async function confirmarExclusaoItem() {
+    if (!itemExcluindo) return
 
     try {
-      await api.backlog.remove(item.id)
+      await api.backlog.remove(itemExcluindo.id)
+      setItemExcluindo(null)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível excluir o item.'))
+      setItemExcluindo(null)
     }
+  }
+
+  /** Cancela a exclusão do item. */
+  function cancelarExclusaoItem() {
+    setItemExcluindo(null)
   }
 
   return (
@@ -352,7 +355,13 @@ export default function Backlogs({ usuario }: BacklogsProps) {
               </div>
 
               <div className="kanban-cards">
-                {carregando && <div className="empty-inline">Carregando...</div>}
+                {carregando && (
+                  <div className="skeleton-list" aria-hidden="true">
+                    {Array.from({ length: 3 }, (_, indice) => (
+                      <Skeleton key={indice} largura="longa" />
+                    ))}
+                  </div>
+                )}
 
                 {!carregando &&
                   itensDaColuna.map((item) => {
@@ -378,9 +387,7 @@ export default function Backlogs({ usuario }: BacklogsProps) {
 
                         <h4
                           className="kanban-card-title"
-                          onClick={() => {
-                            if (gerenciavel) abrirEdicao(item)
-                          }}
+                          onClick={() => abrirEdicao(item)}
                           title={gerenciavel ? 'Editar item' : item.titulo}
                         >
                           {item.titulo}
@@ -435,7 +442,36 @@ export default function Backlogs({ usuario }: BacklogsProps) {
         })}
       </div>
 
-      <div className="backlog-foot muted">
+       <div className="pagination">
+        <button
+          className="btn-ghost sm"
+          disabled={pagina === 1 || carregando}
+          onClick={() => setPagina((atual) => atual - 1)}
+        >
+          <IconChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+          Anterior
+        </button>
+        <span>
+          {carregando
+            ? 'Carregando...'
+            : filtroAtivo
+              ? `Exibindo ${itensFiltrados.length} de ${itens.length} item(ns) desta página (filtros ativos)`
+              : `Exibindo ${itens.length > 0 ? (pagina - 1) * LIMITE + 1 : 0} a ${Math.min(
+                  pagina * LIMITE,
+                  total,
+                )} de ${total} item(ns)`}
+        </span>
+        <button
+          className="btn-ghost sm"
+          disabled={pagina * LIMITE >= total || carregando}
+          onClick={() => setPagina((atual) => atual + 1)}
+        >
+          Próximo
+          <IconChevronRight size={14} />
+        </button>
+      </div>
+
+     <div className="backlog-foot muted">
         <IconAlert size={15} /> Arraste os cartões entre as colunas ou use o seletor de
         status. Prioridades ALTAS devem ser resolvidas primeiro.
       </div>
@@ -451,9 +487,6 @@ export default function Backlogs({ usuario }: BacklogsProps) {
               <input
                 type="text"
                 value={titulo}
-                minLength={2}
-                maxLength={120}
-                required
                 onChange={(evento) => setTitulo(evento.target.value)}
                 placeholder="Ex.: Corrigir timeout no login"
               />
@@ -464,7 +497,6 @@ export default function Backlogs({ usuario }: BacklogsProps) {
               <textarea
                 rows={3}
                 value={descricao}
-                maxLength={2000}
                 onChange={(evento) => setDescricao(evento.target.value)}
                 placeholder="Contexto, critérios de aceite, links..."
               />
@@ -549,6 +581,17 @@ export default function Backlogs({ usuario }: BacklogsProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {itemExcluindo && (
+        <ConfirmModal
+          titulo="Excluir item"
+          mensagem={`Tem certeza que deseja excluir o item "${itemExcluindo.titulo}"? Esta ação não pode ser desfeita.`}
+          tipo="exclusao"
+          textoConfirmar="Excluir"
+          onConfirmar={confirmarExclusaoItem}
+          onCancelar={cancelarExclusaoItem}
+        />
       )}
     </div>
   )

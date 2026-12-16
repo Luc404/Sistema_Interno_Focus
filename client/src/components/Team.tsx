@@ -1,19 +1,13 @@
-/**
- * Team
- *
- * Tela administrativa de usuários e setores. Usa um único campo de busca para
- * ambos os cartões e formulários reaproveitados entre criação e edição.
- *
- * A remoção de usuários é lógica no backend: o registro permanece como
- * inativo para preservar vínculos históricos com autoria e reuniões.
- */
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
 import type { Perfil, Setor, Usuario } from '../api/types'
 import Modal from './Modal'
+import Skeleton from './Skeleton'
+import ConfirmModal from './ConfirmModal'
 import {
   IconCheck,
+  IconChevronRight,
   IconEdit,
   IconPlus,
   IconSearch,
@@ -27,23 +21,12 @@ interface TeamProps {
   usuario: Usuario
 }
 
-/**
- * Converte um erro desconhecido em mensagem legível.
- *
- * @param erro Erro capturado pela API.
- * @param padrao Mensagem para erros que não vêm do backend.
- * @returns Texto seguro para exibição.
- */
+/** Converte um erro desconhecido em mensagem legível. */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/**
- * Formata a data de cadastro/criação.
- *
- * @param iso Data ISO devolvida pelo backend.
- * @returns Data abreviada em português.
- */
+/** Formata a data de cadastro/criação. */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -56,9 +39,16 @@ export default function Team({ usuario }: TeamProps) {
   const [aba, setAba] = useState<'usuarios' | 'setores'>('usuarios')
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
   const [setores, setSetores] = useState<Setor[]>([])
+  const [totalUsuarios, setTotalUsuarios] = useState(0)
+  const [totalSetores, setTotalSetores] = useState(0)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
   const [versao, setVersao] = useState(0)
+
+  // Paginação (skip/limit)
+  const LIMITE = 10
+  const [paginaUsuarios, setPaginaUsuarios] = useState(1)
+  const [paginaSetores, setPaginaSetores] = useState(1)
 
   const [buscaInput, setBuscaInput] = useState('')
   const [busca, setBusca] = useState('')
@@ -87,11 +77,11 @@ export default function Team({ usuario }: TeamProps) {
 
   const ehAdmin = usuario.perfil === 'ADMIN'
 
-  /**
-   * Carrega usuários e setores sempre que `versao` muda.
-   * A listagem de usuários exige ADMIN; para os demais perfis mostramos uma
-   * mensagem em vez de deixar a tela vazia sem explicação.
-   */
+  // Confirmação de exclusão de setor e desativação de usuário (substitui o window.confirm)
+  const [setorExcluindo, setSetorExcluindo] = useState<Setor | null>(null)
+  const [usuarioDesativando, setUsuarioDesativando] = useState<Usuario | null>(null)
+
+  // Carrega usuários e setores. A listagem de usuários exige perfil ADMIN.
   useEffect(() => {
     let ativoEfeito = true
 
@@ -106,14 +96,18 @@ export default function Team({ usuario }: TeamProps) {
       setErro(null)
 
       try {
-        const [paginaUsuarios, paginaSetores] = await Promise.all([
-          api.usuarios.list({ limit: 500 }),
-          api.setores.list({ limit: 500 }),
+        const skipUsuarios = (paginaUsuarios - 1) * LIMITE
+        const skipSetores = (paginaSetores - 1) * LIMITE
+        const [pageUsuarios, pageSetores] = await Promise.all([
+          api.usuarios.list({ skip: skipUsuarios, limit: LIMITE }),
+          api.setores.list({ skip: skipSetores, limit: LIMITE }),
         ])
 
         if (ativoEfeito) {
-          setUsuarios(paginaUsuarios.items)
-          setSetores(paginaSetores.items)
+          setUsuarios(pageUsuarios.items)
+          setTotalUsuarios(pageUsuarios.total)
+          setSetores(pageSetores.items)
+          setTotalSetores(pageSetores.total)
         }
       } catch (falha) {
         if (ativoEfeito) {
@@ -128,7 +122,7 @@ export default function Team({ usuario }: TeamProps) {
     return () => {
       ativoEfeito = false
     }
-  }, [ehAdmin, versao])
+  }, [ehAdmin, paginaUsuarios, paginaSetores, LIMITE, versao])
 
   const termo = busca.toLowerCase()
 
@@ -155,6 +149,8 @@ export default function Team({ usuario }: TeamProps) {
   function submeterBusca(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
     setBusca(buscaInput.trim())
+    if (aba === 'usuarios') setPaginaUsuarios(1)
+    else setPaginaSetores(1)
   }
 
   /** Abre o modal de criação de usuário. */
@@ -230,35 +226,32 @@ export default function Team({ usuario }: TeamProps) {
     }
   }
 
-  /** Ativa ou desativa um usuário. */
+  /** Ativa um usuário diretamente ou solicita confirmação antes de desativar. */
   async function alternarUsuario(item: Usuario) {
+    if (item.ativo) {
+      setUsuarioDesativando(item)
+      return
+    }
+
     try {
-      if (item.ativo) {
-        await api.usuarios.desativar(item.id)
-      } else {
-        await api.usuarios.ativar(item.id)
-      }
+      await api.usuarios.ativar(item.id)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível alterar o status do usuário.'))
     }
   }
 
-  /**
-   * Remove um usuário (exclusão lógica no backend).
-   * Bloqueamos a própria conta para o administrador não perder o acesso.
-   *
-   * @param item Usuário selecionado na tabela.
-   */
-  async function excluirUsuario(item: Usuario) {
-    if (item.id === usuario.id) return
-    if (!window.confirm(`Excluir o usuário "${item.nome_completo}"?`)) return
+  /** Executa a desativação confirmada do usuário. */
+  async function confirmarDesativacaoUsuario() {
+    if (!usuarioDesativando) return
 
     try {
-      await api.usuarios.remove(item.id)
+      await api.usuarios.desativar(usuarioDesativando.id)
+      setUsuarioDesativando(null)
       setVersao((valor) => valor + 1)
     } catch (falha) {
-      setErro(mensagemDeErro(falha, 'Não foi possível excluir o usuário.'))
+      setErro(mensagemDeErro(falha, 'Não foi possível desativar o usuário.'))
+      setUsuarioDesativando(null)
     }
   }
 
@@ -318,16 +311,28 @@ export default function Team({ usuario }: TeamProps) {
     }
   }
 
-  /** Exclui um setor após confirmação. */
+  /** Exclui um setor após confirmação (modal customizado). */
   async function excluirSetor(setor: Setor) {
-    if (!window.confirm(`Excluir o setor "${setor.nome}"?`)) return
+    setSetorExcluindo(setor)
+  }
+
+  /** Executa a exclusão confirmada do setor. */
+  async function confirmarExclusaoSetor() {
+    if (!setorExcluindo) return
 
     try {
-      await api.setores.remove(setor.id)
+      await api.setores.remove(setorExcluindo.id)
+      setSetorExcluindo(null)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível excluir o setor.'))
+      setSetorExcluindo(null)
     }
+  }
+
+  /** Cancela a exclusão do setor. */
+  function cancelarExclusaoSetor() {
+    setSetorExcluindo(null)
   }
 
   return (
@@ -340,6 +345,7 @@ export default function Team({ usuario }: TeamProps) {
               setAba('usuarios')
               setBusca('')
               setBuscaInput('')
+              setPaginaUsuarios(1)
             }}
           >
             Usuários
@@ -350,6 +356,7 @@ export default function Team({ usuario }: TeamProps) {
               setAba('setores')
               setBusca('')
               setBuscaInput('')
+              setPaginaSetores(1)
             }}
           >
             Setores
@@ -387,7 +394,8 @@ export default function Team({ usuario }: TeamProps) {
           <div className="panel-head">
             <h3>Usuários</h3>
             <span className="muted">
-              <IconUsers size={14} /> {usuariosVisiveis.length} de {usuarios.length}
+              <IconUsers size={14} /> {usuariosVisiveis.length} de{' '}
+              {totalUsuarios} total
             </span>
           </div>
 
@@ -404,13 +412,17 @@ export default function Team({ usuario }: TeamProps) {
                 </tr>
               </thead>
               <tbody>
-                {carregando && (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      Carregando usuários...
-                    </td>
-                  </tr>
-                )}
+                {carregando &&
+                  Array.from({ length: 4 }, (_, indice) => (
+                    <tr key={`esqueleto-usuario-${indice}`} aria-hidden="true">
+                      <td><Skeleton largura="media" /></td>
+                      <td><Skeleton largura="longa" /></td>
+                      <td><Skeleton largura="curta" /></td>
+                      <td><Skeleton largura="curta" /></td>
+                      <td><Skeleton largura="curta" /></td>
+                      <td />
+                    </tr>
+                  ))}
 
                 {!carregando &&
                   usuariosVisiveis.map((item) => (
@@ -440,25 +452,15 @@ export default function Team({ usuario }: TeamProps) {
                           >
                             <IconEdit size={15} />
                           </button>
-                           {item.id !== usuario.id && (
-                             <>
-                               <button
-                                 className="icon-btn sm"
-                                 title={item.ativo ? 'Desativar usuário' : 'Ativar usuário'}
-                                 onClick={() => alternarUsuario(item)}
-                               >
-                                 {item.ativo ? <IconX size={15} /> : <IconCheck size={15} />}
-                               </button>
-                               <button
-                                 className="icon-btn sm danger"
-                                 title="Excluir usuário"
-                                 aria-label={`Excluir usuário ${item.nome_completo}`}
-                                 onClick={() => excluirUsuario(item)}
-                               >
-                                 <IconTrash size={15} />
-                               </button>
-                             </>
-                           )}
+                          {item.id !== usuario.id && (
+                            <button
+                              className="icon-btn sm"
+                              title={item.ativo ? 'Desativar usuário' : 'Ativar usuário'}
+                              onClick={() => alternarUsuario(item)}
+                            >
+                              {item.ativo ? <IconX size={15} /> : <IconCheck size={15} />}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -474,13 +476,48 @@ export default function Team({ usuario }: TeamProps) {
               </tbody>
             </table>
           </div>
+
+          <div className="file-foot">
+            <div className="pagination">
+              <button
+                className="btn-ghost sm"
+                disabled={paginaUsuarios === 1 || carregando}
+                onClick={() => setPaginaUsuarios((atual) => atual - 1)}
+              >
+                <IconChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+                Anterior
+              </button>
+              <span>
+                {carregando
+                  ? 'Carregando...'
+                  : termo
+                    ? `Exibindo ${usuariosVisiveis.length} de ${usuarios.length} usuário(s) desta página (filtros ativos)`
+                    : `Exibindo ${usuarios.length > 0 ? (paginaUsuarios - 1) * LIMITE + 1 : 0} a ${Math.min(
+                        paginaUsuarios * LIMITE,
+                        totalUsuarios,
+                      )} de ${totalUsuarios} usuário(s)`}
+              </span>
+              <button
+                className="btn-ghost sm"
+                disabled={
+                  paginaUsuarios * LIMITE >= totalUsuarios || carregando
+                }
+                onClick={() => setPaginaUsuarios((atual) => atual + 1)}
+              >
+                Próximo
+                <IconChevronRight size={14} />
+              </button>
+            </div>
+            <span className="muted">Fonte: Sistema Focus</span>
+          </div>
         </section>
       ) : (
         <section className="panel">
           <div className="panel-head">
             <h3>Setores</h3>
             <span className="muted">
-              <IconUsers size={14} /> {setoresVisiveis.length} de {setores.length}
+              <IconUsers size={14} /> {setoresVisiveis.length} de{' '}
+              {totalSetores} total
             </span>
           </div>
 
@@ -496,13 +533,16 @@ export default function Team({ usuario }: TeamProps) {
                 </tr>
               </thead>
               <tbody>
-                {carregando && (
-                  <tr>
-                    <td colSpan={5} className="muted">
-                      Carregando setores...
-                    </td>
-                  </tr>
-                )}
+                {carregando &&
+                  Array.from({ length: 4 }, (_, indice) => (
+                    <tr key={`esqueleto-setor-${indice}`} aria-hidden="true">
+                      <td><Skeleton largura="media" /></td>
+                      <td><Skeleton largura="longa" /></td>
+                      <td><Skeleton largura="curta" /></td>
+                      <td><Skeleton largura="curta" /></td>
+                      <td />
+                    </tr>
+                  ))}
 
                 {!carregando &&
                   setoresVisiveis.map((setor) => (
@@ -549,6 +589,40 @@ export default function Team({ usuario }: TeamProps) {
                 )}
               </tbody>
             </table>
+          </div>
+
+          <div className="file-foot">
+            <div className="pagination">
+              <button
+                className="btn-ghost sm"
+                disabled={paginaSetores === 1 || carregando}
+                onClick={() => setPaginaSetores((atual) => atual - 1)}
+              >
+                <IconChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+                Anterior
+              </button>
+              <span>
+                {carregando
+                  ? 'Carregando...'
+                  : termo
+                    ? `Exibindo ${setoresVisiveis.length} de ${setores.length} setor(es) desta página (filtros ativos)`
+                    : `Exibindo ${setores.length > 0 ? (paginaSetores - 1) * LIMITE + 1 : 0} a ${Math.min(
+                        paginaSetores * LIMITE,
+                        totalSetores,
+                      )} de ${totalSetores} setor(es)`}
+              </span>
+              <button
+                className="btn-ghost sm"
+                disabled={
+                  paginaSetores * LIMITE >= totalSetores || carregando
+                }
+                onClick={() => setPaginaSetores((atual) => atual + 1)}
+              >
+                Próximo
+                <IconChevronRight size={14} />
+              </button>
+            </div>
+            <span className="muted">Fonte: Sistema Focus</span>
           </div>
         </section>
       )}
@@ -732,6 +806,28 @@ export default function Team({ usuario }: TeamProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {setorExcluindo && (
+        <ConfirmModal
+          titulo="Excluir setor"
+          mensagem={`Tem certeza que deseja excluir o setor "${setorExcluindo.nome}"? Esta ação não pode ser desfeita.`}
+          tipo="exclusao"
+          textoConfirmar="Excluir"
+          onConfirmar={confirmarExclusaoSetor}
+          onCancelar={cancelarExclusaoSetor}
+        />
+      )}
+
+      {usuarioDesativando && (
+        <ConfirmModal
+          titulo="Desativar usuário"
+          mensagem={`Tem certeza que deseja desativar o usuário "${usuarioDesativando.nome_completo}"? Ele perderá o acesso até ser reativado.`}
+          tipo="exclusao"
+          textoConfirmar="Desativar"
+          onConfirmar={confirmarDesativacaoUsuario}
+          onCancelar={() => setUsuarioDesativando(null)}
+        />
       )}
     </div>
   )

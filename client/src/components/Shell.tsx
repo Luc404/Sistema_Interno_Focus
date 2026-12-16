@@ -1,54 +1,46 @@
-/**
- * Shell
- *
- * Casca da aplicação autenticada: sidebar, busca global, sino de notificações,
- * troca de tema e formulários de perfil/senha. As seções de negócio são
- * delegadas aos componentes filhos e trocadas pelo estado `section`.
- */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, FormEvent } from 'react'
-import { api, ApiError } from '../api/client'
-import type {
-  Notificacao,
-  ResultadoBusca,
-  TipoNotificacao,
-  Usuario,
-} from '../api/types'
+import { api } from '../api/client'
+import type { Notificacao, ResultadoBusca, Usuario } from '../api/types'
 import {
+  BrandMark,
+  GeoBacklog,
+  GeoBilling,
+  GeoCalendar,
+  GeoChatbots,
+  GeoFiles,
+  GeoHome,
+  GeoNotebooks,
+  GeoTeam,
   IconBell,
-  IconBook,
-  IconBot,
-  IconCalendar,
   IconCheck,
-  IconFolder,
-  IconGrid,
-  IconLayers,
   IconLogout,
-  IconNotebook,
-  IconPlus,
   IconRefresh,
   IconSearch,
   IconTrash,
-  IconUsers,
   IconX,
 } from './icons'
 import Dashboard from './Dashboard'
 import Librarium from './Librarium'
 import CalendarView from './CalendarView'
+import Mensalidades from './Mensalidades'
 import Backlogs from './Backlogs'
 import Chatbots from './Chatbots'
 import Modal from './Modal'
 import Notebooks from './Notebooks'
 import Team from './Team'
 import ThemePicker from './ThemePicker'
+import { Toast } from './Toast'
+import { ErrorBoundary } from './ErrorBoundary'
 
 export type Section =
   | 'home'
   | 'files'
   | 'calendar'
+  | 'mensalidades'
   | 'backlogs'
-  | 'chatbots'
   | 'notebooks'
+  | 'chatbots'
   | 'team'
 
 interface ShellProps {
@@ -59,53 +51,59 @@ interface ShellProps {
   onLogout: () => void
 }
 
-/** Itens fixos da navegação lateral. */
+/** Itens fixos da navegação lateral com formas geométricas próprias. */
 const nav: {
   id: Section
   label: string
   icon: ComponentType<{ size?: number }>
   adminOnly?: boolean
 }[] = [
-  { id: 'home', label: 'Início', icon: IconGrid },
-  { id: 'files', label: 'Arquivos', icon: IconFolder },
-  { id: 'calendar', label: 'Agenda', icon: IconCalendar },
-  { id: 'backlogs', label: 'Backlog', icon: IconLayers },
-  { id: 'chatbots', label: 'Chatbots', icon: IconBot },
-  { id: 'notebooks', label: 'Notebooks', icon: IconNotebook },
-  { id: 'team', label: 'Equipe', icon: IconUsers, adminOnly: true },
+  { id: 'home', label: 'Início', icon: GeoHome },
+  { id: 'files', label: 'Arquivos', icon: GeoFiles },
+  { id: 'calendar', label: 'Agenda', icon: GeoCalendar },
+  { id: 'mensalidades', label: 'Mensalidades', icon: GeoBilling, adminOnly: true },
+  { id: 'backlogs', label: 'Backlog', icon: GeoBacklog },
+  { id: 'notebooks', label: 'Notebooks', icon: GeoNotebooks },
+  { id: 'chatbots', label: 'Assistente IA', icon: GeoChatbots },
+  { id: 'team', label: 'Equipe', icon: GeoTeam, adminOnly: true },
 ]
 
 /** Título, subtítulo e placeholder de busca de cada seção. */
 const meta: Record<Section, { title: string; subtitle: string; placeholder: string }> = {
   home: {
     title: 'Painel',
-    subtitle: 'Visão geral do sistema interno',
-    placeholder: 'Pesquisar em todo o sistema',
+    subtitle: 'Acervo e operação do dia',
+    placeholder: 'Buscar arquivos, reuniões, demandas, notebooks...',
   },
   files: {
-    title: 'Librarium',
-    subtitle: 'Biblioteca de arquivos e links',
+    title: 'Arquivos',
+    subtitle: 'Biblioteca de arquivos e links do acervo',
     placeholder: 'Pesquisar arquivos e links',
   },
   calendar: {
     title: 'Agenda',
-    subtitle: 'Reuniões, tarefas e mensalidades',
+    subtitle: 'Reuniões e tarefas pessoais',
     placeholder: 'Pesquisar compromissos',
+  },
+  mensalidades: {
+    title: 'Mensalidades',
+    subtitle: 'Controle financeiro de clientes',
+    placeholder: 'Pesquisar no sistema',
   },
   backlogs: {
     title: 'Backlog',
     subtitle: 'Demandas, melhorias e correções',
     placeholder: 'Pesquisar itens do backlog',
   },
-  chatbots: {
-    title: 'Assistente IA',
-    subtitle: 'Bots ativos do Focus',
-    placeholder: 'Pesquisar bots',
-  },
   notebooks: {
     title: 'Notebooks',
     subtitle: 'Documentação interna',
     placeholder: 'Pesquisar notebooks',
+  },
+  chatbots: {
+    title: 'Assistente IA',
+    subtitle: 'Bots ativos da Focus',
+    placeholder: 'Pesquisar bots',
   },
   team: {
     title: 'Equipe',
@@ -114,46 +112,40 @@ const meta: Record<Section, { title: string; subtitle: string; placeholder: stri
   },
 }
 
-/** Tipos aceitos pelo backend ao criar uma notificação. */
-const tiposNotificacao: TipoNotificacao[] = [
-  'INFO',
-  'ALERTA',
-  'SUCESSO',
-  'REUNIAO',
-  'TAREFA',
-  'FINANCEIRO',
-]
-
-  /** Converte o tipo retornado pela busca global para a seção correspondente. */
-  function secaoDoResultado(tipo: string): Section {
-    switch (tipo) {
-      case 'arquivo':
-      case 'link':
-      case 'categoria':
-      case 'pasta':
-        return 'files'
-      case 'backlog':
-        return 'backlogs'
-      case 'reuniao':
-      case 'tarefa':
-      case 'mensalidade':
-        return 'calendar'
-      case 'notebook':
-        return 'notebooks'
-      case 'usuario':
-      case 'setor':
-        return 'team'
-      case 'notificacao':
-        return 'home'
-      default:
-        return 'home'
-    }
+/** Converte o tipo retornado pela busca global para a seção correspondente. */
+function secaoDoResultado(tipo: string): Section | null {
+  switch (tipo) {
+    case 'arquivo':
+    case 'link':
+    case 'categoria':
+    case 'pasta':
+      return 'files'
+    case 'backlog':
+      return 'backlogs'
+    case 'reuniao':
+    case 'tarefa':
+      return 'calendar'
+    case 'mensalidade':
+      return 'mensalidades'
+    case 'notebook':
+      return 'notebooks'
+    case 'usuario':
+    case 'setor':
+      return 'team'
+    case 'notificacao':
+      return 'home'
+    default:
+      return null
   }
+}
 
 /** Converte o link de uma notificação em uma seção interna. */
 function secaoDoLink(link: string | null): Section | null {
   if (!link) return null
-  if (link.includes('agenda') || link.includes('reuniao')) return 'calendar'
+  if (link.includes('mensalidade') || link.includes('financeiro')) return 'mensalidades'
+  if (link.includes('agenda') || link.includes('reuniao') || link.includes('tarefa')) {
+    return 'calendar'
+  }
   if (link.includes('backlog')) return 'backlogs'
   if (link.includes('arquivo') || link.includes('biblioteca')) return 'files'
   if (link.includes('notebook')) return 'notebooks'
@@ -172,13 +164,42 @@ function dataCurta(iso: string): string {
   })
 }
 
+/** Seções válidas para deep-link via hash (#/files, #/backlogs...). */
+const SECOES = new Set<Section>([
+  'home',
+  'files',
+  'calendar',
+  'mensalidades',
+  'backlogs',
+  'notebooks',
+  'chatbots',
+  'team',
+])
+
+/** Lê a seção pedida na URL, se for válida. */
+function secaoDoHash(): Section | null {
+  const hash = window.location.hash.replace(/^#\/?/, '')
+  return SECOES.has(hash as Section) ? (hash as Section) : null
+}
+
 export default function Shell({
   usuario,
   onUsuarioAtualizado,
   onLogout,
 }: ShellProps) {
-  const [section, setSection] = useState<Section>('home')
+  const [section, setSection] = useState<Section>(() => secaoDoHash() ?? 'home')
+  const [menuAberto, setMenuAberto] = useState(false)
+  // Remonta o Dashboard ao voltar para o painel, forçando dados frescos.
   const [dashboardVersao, setDashboardVersao] = useState(0)
+
+  // Indicador deslizante da navegação (movimento-assinatura)
+  const navListRef = useRef<HTMLDivElement>(null)
+  const navBtnRefs = useRef<Partial<Record<Section, HTMLButtonElement | null>>>({})
+  const [indicator, setIndicator] = useState<{ y: number; h: number; ready: boolean }>({
+    y: 0,
+    h: 40,
+    ready: false,
+  })
 
   // Busca global
   const [termo, setTermo] = useState('')
@@ -186,24 +207,13 @@ export default function Shell({
   const [buscando, setBuscando] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [erroBusca, setErroBusca] = useState<string | null>(null)
-  const buscaInputRef = useRef<HTMLInputElement>(null)
 
   // Notificações
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
+  // Contagem agregada do backend: não depende do lote carregado no sino.
   const [notificacoesNaoLidas, setNotificacoesNaoLidas] = useState(0)
   const [notificacoesAbertas, setNotificacoesAbertas] = useState(false)
   const [carregandoNotificacoes, setCarregandoNotificacoes] = useState(false)
-
-  // Criação administrativa: o backend exige um destinatário por requisição.
-  const [modalNotificacao, setModalNotificacao] = useState(false)
-  const [usuariosNotificacao, setUsuariosNotificacao] = useState<Usuario[]>([])
-  const [notifUsuarioId, setNotifUsuarioId] = useState('')
-  const [notifTitulo, setNotifTitulo] = useState('')
-  const [notifMensagem, setNotifMensagem] = useState('')
-  const [notifTipo, setNotifTipo] = useState<TipoNotificacao>('INFO')
-  const [notifLink, setNotifLink] = useState('')
-  const [salvandoNotificacao, setSalvandoNotificacao] = useState(false)
-  const [erroNotificacao, setErroNotificacao] = useState<string | null>(null)
 
   // Edição do próprio perfil
   const [perfilAberto, setPerfilAberto] = useState(false)
@@ -221,9 +231,49 @@ export default function Shell({
   const [sucessoSenha, setSucessoSenha] = useState<string | null>(null)
 
   const buscaRef = useRef<HTMLDivElement>(null)
+  const buscaInputRef = useRef<HTMLInputElement>(null)
   const notificacoesRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLElement>(null)
+
+  const visibleNav = useMemo(
+    () => nav.filter((item) => !item.adminOnly || usuario.perfil === 'ADMIN'),
+    [usuario.perfil],
+  )
 
   const inicial = usuario.nome_completo.charAt(0).toUpperCase()
+
+  // Atualiza posição do bloco ativo deslizante na barra lateral (inclusive após carga de fonte e resize)
+  useLayoutEffect(() => {
+    function medir() {
+      const btn = navBtnRefs.current[section]
+      if (!btn) return
+      setIndicator({
+        y: btn.offsetTop,
+        h: btn.offsetHeight,
+        ready: true,
+      })
+    }
+
+    medir()
+    window.addEventListener('resize', medir)
+    void document.fonts?.ready.then(medir)
+    return () => {
+      window.removeEventListener('resize', medir)
+    }
+  }, [section, visibleNav.length])
+
+  // Atalho global Ctrl+K / Cmd+K para focar a busca
+  useEffect(() => {
+    function onGlobalKey(evento: KeyboardEvent) {
+      if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
+        evento.preventDefault()
+        buscaInputRef.current?.focus()
+        buscaInputRef.current?.select()
+      }
+    }
+    document.addEventListener('keydown', onGlobalKey)
+    return () => document.removeEventListener('keydown', onGlobalKey)
+  }, [])
 
   /** Abre o modal de perfil com os dados atuais. */
   function abrirPerfil() {
@@ -296,6 +346,7 @@ export default function Shell({
       setNovaSenha('')
       setConfirmarSenha('')
       setSucessoSenha('Senha alterada com sucesso. Faça login novamente.')
+      // O backend invalida os tokens antigos ao trocar a senha: encerra a sessão.
       window.setTimeout(() => onLogout(), 1200)
     } catch (falha) {
       setErroSenha(
@@ -319,15 +370,10 @@ export default function Shell({
     }
 
     function aoPressionar(evento: KeyboardEvent) {
-      if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
-        evento.preventDefault()
-        buscaInputRef.current?.focus()
-        if (termo.trim()) setBuscaAberta(true)
-        return
-      }
       if (evento.key === 'Escape') {
         setBuscaAberta(false)
         setNotificacoesAbertas(false)
+        setMenuAberto(false)
       }
     }
 
@@ -337,17 +383,36 @@ export default function Shell({
       document.removeEventListener('mousedown', aoClicar)
       document.removeEventListener('keydown', aoPressionar)
     }
-  }, [termo])
+  }, [])
 
-  // Carrega as notificações do usuário ao montar o shell.
+  // Mantém a seção ativa sincronizada com o hash da URL (deep-link + botão voltar).
+  useEffect(() => {
+    function aoMudarHash() {
+      const destino = secaoDoHash() ?? 'home'
+      // Membro não acessa a seção de equipe.
+      if (destino === 'team' && usuario.perfil !== 'ADMIN') {
+        window.history.replaceState(null, '', '#/home')
+        setSection('home')
+        return
+      }
+      setSection(destino)
+      contentRef.current?.scrollTo(0, 0)
+    }
+
+    aoMudarHash()
+    window.addEventListener('hashchange', aoMudarHash)
+    return () => window.removeEventListener('hashchange', aoMudarHash)
+  }, [usuario.perfil])
+
+  // Carrega as notificações do usuário ao montar e atualiza periodicamente.
   useEffect(() => {
     let ativo = true
 
-    async function carregar() {
-      setCarregandoNotificacoes(true)
+    async function carregar(silencioso = false) {
+      if (!silencioso) setCarregandoNotificacoes(true)
       try {
         const [pagina, contador] = await Promise.all([
-          api.notificacoes.minhas({ limit: 500 }),
+          api.notificacoes.minhas({ limit: 10 }),
           api.notificacoes.contador(),
         ])
         if (ativo) {
@@ -357,19 +422,30 @@ export default function Shell({
       } catch {
         // Falha silenciosa: o sino simplesmente fica sem itens.
       } finally {
-        if (ativo) setCarregandoNotificacoes(false)
+        if (ativo && !silencioso) setCarregandoNotificacoes(false)
       }
     }
 
     void carregar()
+
+    // Polling leve (45s) e atualização ao voltar para a aba.
+    const timer = window.setInterval(() => void carregar(true), 45_000)
+    function aoVoltar() {
+      if (document.visibilityState === 'visible') void carregar(true)
+    }
+    document.addEventListener('visibilitychange', aoVoltar)
+
     return () => {
       ativo = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', aoVoltar)
     }
   }, [])
 
   // Busca com debounce para não disparar uma requisição a cada tecla.
   useEffect(() => {
     const limpo = termo.trim()
+    // A API exige ao menos 2 caracteres na busca; abaixo disso não há requisição.
     if (limpo.length < 2) return
 
     let cancelado = false
@@ -397,17 +473,32 @@ export default function Shell({
     }
   }, [termo])
 
+  function irPara(destino: Section) {
+    setSection(destino)
+    if (window.location.hash !== `#/${destino}`) {
+      window.history.pushState(null, '', `#/${destino}`)
+    }
+    setMenuAberto(false)
+    // Cada módulo começa do topo: sem herdar o scroll do anterior.
+    contentRef.current?.scrollTo(0, 0)
+  }
+
   /** Impede o recarregamento da página ao submeter a busca. */
   function submeterBusca(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
-    setBuscaAberta(true)
+    if (termo.trim()) setBuscaAberta(true)
   }
 
   /** Navega para a seção correspondente ao resultado da busca. */
   function abrirResultado(resultado: ResultadoBusca) {
     const destino = secaoDoResultado(resultado.tipo)
-    setSection(destino)
-    if (destino === 'home') setDashboardVersao((valor) => valor + 1)
+    if (destino) {
+      irPara(destino)
+      // Já no painel: remonta para recarregar os dados.
+      if (destino === 'home' && section === 'home') {
+        setDashboardVersao((valor) => valor + 1)
+      }
+    }
     setBuscaAberta(false)
     setTermo('')
     setResultados([])
@@ -430,7 +521,7 @@ export default function Shell({
     }
 
     const destino = secaoDoLink(notificacao.link)
-    if (destino) setSection(destino)
+    if (destino) irPara(destino)
     setNotificacoesAbertas(false)
   }
 
@@ -459,161 +550,117 @@ export default function Shell({
     }
   }
 
-  /**
-   * Abre o formulário administrativo de notificação e carrega os destinatários.
-   * A lista é buscada sob demanda para não pesar a abertura do Shell.
-   */
-  async function abrirNovaNotificacao() {
-    setModalNotificacao(true)
-    setErroNotificacao(null)
-    setNotifTitulo('')
-    setNotifMensagem('')
-    setNotifTipo('INFO')
-    setNotifLink('')
-
-    try {
-      const pagina = await api.usuarios.list({ limit: 200 })
-      setUsuariosNotificacao(pagina.items)
-      setNotifUsuarioId(pagina.items[0] ? String(pagina.items[0].id) : '')
-    } catch (falha) {
-      setErroNotificacao(
-        falha instanceof ApiError
-          ? falha.message
-          : 'Não foi possível carregar os destinatários.',
-      )
-    }
-  }
-
-  /**
-   * Envia a notificação para um único destinatário.
-   * Recarregamos a lista do sino porque o administrador pode enviar para si.
-   *
-   * @param evento Evento de submit do formulário.
-   */
-  async function criarNotificacao(evento: FormEvent<HTMLFormElement>) {
-    evento.preventDefault()
-    const titulo = notifTitulo.trim()
-    const mensagem = notifMensagem.trim()
-    const link = notifLink.trim()
-
-    if (!notifUsuarioId || titulo.length < 2 || mensagem.length < 2) {
-      setErroNotificacao('Informe destinatário e use título/mensagem com pelo menos 2 caracteres.')
-      return
-    }
-    if (titulo.length > 150) {
-      setErroNotificacao('O título deve ter no máximo 150 caracteres.')
-      return
-    }
-    if (mensagem.length > 500) {
-      setErroNotificacao('A mensagem deve ter no máximo 500 caracteres.')
-      return
-    }
-    if (link.length > 255) {
-      setErroNotificacao('O link deve ter no máximo 255 caracteres.')
-      return
-    }
-
-    setSalvandoNotificacao(true)
-    setErroNotificacao(null)
-
-    try {
-      await api.notificacoes.create({
-        usuario_id: Number(notifUsuarioId),
-        titulo,
-        mensagem,
-        tipo: notifTipo,
-        link: link || null,
-      })
-
-      const [pagina, contador] = await Promise.all([
-        api.notificacoes.minhas({ limit: 500 }),
-        api.notificacoes.contador(),
-      ])
-      setNotificacoes(pagina.items)
-      setNotificacoesNaoLidas(contador.nao_lidas)
-      setModalNotificacao(false)
-      setNotificacoesAbertas(true)
-    } catch (falha) {
-      setErroNotificacao(
-        falha instanceof ApiError
-          ? falha.message
-          : 'Não foi possível enviar a notificação.',
-      )
-    } finally {
-      setSalvandoNotificacao(false)
-    }
-  }
-
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <a className="skip-link" href="#conteudo">
+        Pular para o conteúdo
+      </a>
+
+      {menuAberto && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMenuAberto(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`sidebar${menuAberto ? ' open' : ''}`}>
         <div className="sidebar-brand">
-          <div className="logo-mark">
-            <IconBook size={22} />
+          <div className="logo-mark" aria-hidden="true">
+            <BrandMark size={26} />
           </div>
           <div className="logo-text">
             <strong>Librarium</strong>
-            <span>FOCUS SOLUTIONS</span>
+            <span>Focus Solutions</span>
           </div>
         </div>
 
-        <nav className="sidebar-nav">
-          <span className="sidebar-label">Módulos</span>
-          {nav
-            .filter((item) => !item.adminOnly || usuario.perfil === 'ADMIN')
-            .map((item) => {
-            const Icone = item.icon
-            return (
-              <button
-                key={item.id}
-                className={`nav-item${section === item.id ? ' active' : ''}`}
-                onClick={() => setSection(item.id)}
-              >
-                <Icone size={19} />
-                <span>{item.label}</span>
-              </button>
-            )
-          })}
+        <nav className="sidebar-nav" aria-label="Navegação principal">
+          <p className="sidebar-label">Módulos</p>
+          <div className="sidebar-nav-list" ref={navListRef}>
+            <div
+              className={`nav-indicator${indicator.ready ? ' ready' : ''}`}
+              aria-hidden="true"
+              style={{
+                transform: `translateY(${indicator.y}px)`,
+                height: `${indicator.h}px`,
+              }}
+            />
+            {visibleNav.map((item) => {
+              const Icone = item.icon
+              const ativo = section === item.id
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    navBtnRefs.current[item.id] = el
+                  }}
+                  type="button"
+                  className={`nav-item${ativo ? ' active' : ''}`}
+                  aria-current={ativo ? 'page' : undefined}
+                  onClick={() => irPara(item.id)}
+                >
+                  <Icone size={15} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </div>
         </nav>
 
         <div className="sidebar-foot">
-          <div className="sidebar-user">
-            <button
-              className="avatar avatar-btn"
-              title="Editar meu perfil"
-              onClick={abrirPerfil}
-            >
+          <button
+            type="button"
+            className="sidebar-user"
+            title="Editar meu perfil"
+            onClick={abrirPerfil}
+          >
+            <span className="sidebar-avatar" aria-hidden="true">
               {inicial}
-            </button>
-            <div className="sidebar-user-info">
+            </span>
+            <span className="sidebar-user-info">
               <strong>{usuario.nome_completo}</strong>
               <span>{usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}</span>
-            </div>
-          </div>
-          <button className="logout-btn" onClick={onLogout}>
-            <IconLogout size={18} />
-            <span>Logout</span>
+            </span>
+          </button>
+          <button type="button" className="logout-btn" onClick={onLogout}>
+            <IconLogout size={16} />
+            <span>Sair</span>
           </button>
         </div>
       </aside>
 
       <div className="shell-main">
-        <header className="topbar">
-          <div className="topbar-title">
-            <h1>{meta[section].title}</h1>
-            <p>{meta[section].subtitle}</p>
+        <header className={`topbar${section === 'home' ? ' topbar-home' : ''}`}>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="Abrir navegação"
+              aria-expanded={menuAberto}
+              onClick={() => setMenuAberto((v) => !v)}
+            >
+              <BrandMark size={18} />
+              <span>Menu</span>
+            </button>
+
+            {section !== 'home' && (
+              <div className="topbar-title">
+                <h1>{meta[section].title}</h1>
+                <p>{meta[section].subtitle}</p>
+              </div>
+            )}
           </div>
 
           <div className="topbar-actions">
             <div className="search-wrapper" ref={buscaRef}>
               <form className="search-bar" onSubmit={submeterBusca}>
-                <IconSearch size={17} />
+                <IconSearch size={16} />
                 <input
                   ref={buscaInputRef}
                   type="search"
                   placeholder={meta[section].placeholder}
                   value={termo}
-                  maxLength={100}
                   onChange={(evento) => {
                     const valor = evento.target.value
                     setTermo(valor)
@@ -629,6 +676,7 @@ export default function Shell({
                     if (termo.trim().length >= 2) setBuscaAberta(true)
                   }}
                   aria-label="Busca global"
+                  maxLength={100}
                 />
                 <kbd>Ctrl K</kbd>
               </form>
@@ -649,6 +697,7 @@ export default function Shell({
                   {!buscando &&
                     resultados.map((resultado) => (
                       <button
+                        type="button"
                         className="search-result"
                         key={`${resultado.tipo}-${resultado.id}`}
                         onClick={() => abrirResultado(resultado)}
@@ -667,12 +716,13 @@ export default function Shell({
 
             <div className="notifications-wrapper" ref={notificacoesRef}>
               <button
+                type="button"
                 className="icon-btn"
                 aria-label="Notificações"
                 aria-expanded={notificacoesAbertas}
                 onClick={() => setNotificacoesAbertas((valor) => !valor)}
               >
-                <IconBell size={19} />
+                <IconBell size={18} />
                 {naoLidas > 0 && <i className="icon-btn-dot" />}
               </button>
 
@@ -683,21 +733,11 @@ export default function Shell({
                       <strong>Notificações</strong>
                       <span className="muted">{naoLidas} não lida(s)</span>
                     </div>
-                    <div className="notifications-head-actions">
-                      {usuario.perfil === 'ADMIN' && (
-                        <button
-                          className="link"
-                          onClick={() => void abrirNovaNotificacao()}
-                        >
-                          <IconPlus size={14} /> Nova
-                        </button>
-                      )}
-                      {naoLidas > 0 && (
-                        <button className="link" onClick={marcarTodasComoLidas}>
-                          <IconCheck size={14} /> Marcar todas
-                        </button>
-                      )}
-                    </div>
+                    {naoLidas > 0 && (
+                      <button type="button" className="link" onClick={marcarTodasComoLidas}>
+                        <IconCheck size={14} /> Marcar todas
+                      </button>
+                    )}
                   </div>
 
                   <div className="notifications-list">
@@ -716,6 +756,7 @@ export default function Shell({
                           key={notificacao.id}
                         >
                           <button
+                            type="button"
                             className="notification-body"
                             onClick={() => abrirNotificacao(notificacao)}
                           >
@@ -724,6 +765,7 @@ export default function Shell({
                             <em>{dataCurta(notificacao.data_criacao)}</em>
                           </button>
                           <button
+                            type="button"
                             className="icon-btn sm danger"
                             aria-label="Excluir notificação"
                             onClick={() => excluirNotificacao(notificacao.id)}
@@ -736,19 +778,21 @@ export default function Shell({
 
                   <div className="notifications-foot">
                     <button
+                      type="button"
                       className="link"
                       onClick={() => {
                         setNotificacoesAbertas(false)
                         if (section === 'home') {
                           setDashboardVersao((valor) => valor + 1)
                         } else {
-                          setSection('home')
+                          irPara('home')
                         }
                       }}
                     >
-                      <IconRefresh size={14} /> Atualizar painel
+                      <IconRefresh size={14} /> Ir ao painel
                     </button>
                     <button
+                      type="button"
                       className="icon-btn sm"
                       aria-label="Fechar notificações"
                       onClick={() => setNotificacoesAbertas(false)}
@@ -762,6 +806,7 @@ export default function Shell({
 
             <ThemePicker />
             <button
+              type="button"
               className="avatar avatar-btn"
               title="Editar meu perfil"
               onClick={abrirPerfil}
@@ -771,20 +816,24 @@ export default function Shell({
           </div>
         </header>
 
-        <main className="content">
-          {section === 'home' && (
-            <Dashboard
-              key={dashboardVersao}
-              usuario={usuario}
-              onNavigate={setSection}
-            />
-          )}
-          {section === 'files' && <Librarium usuario={usuario} />}
-          {section === 'calendar' && <CalendarView usuario={usuario} />}
-          {section === 'backlogs' && <Backlogs usuario={usuario} />}
-          {section === 'chatbots' && <Chatbots usuario={usuario} />}
-          {section === 'notebooks' && <Notebooks usuario={usuario} />}
-          {section === 'team' && <Team usuario={usuario} />}
+        <main className="content" id="conteudo" tabIndex={-1} ref={contentRef}>
+          {/* key={section} remonta o boundary ao trocar de módulo, limpando erros antigos. */}
+          <ErrorBoundary key={section}>
+            {section === 'home' && (
+              <Dashboard
+                key={dashboardVersao}
+                usuario={usuario}
+                onNavigate={irPara}
+              />
+            )}
+            {section === 'files' && <Librarium usuario={usuario} />}
+            {section === 'calendar' && <CalendarView usuario={usuario} />}
+            {section === 'mensalidades' && <Mensalidades usuario={usuario} />}
+            {section === 'backlogs' && <Backlogs usuario={usuario} />}
+            {section === 'chatbots' && <Chatbots usuario={usuario} />}
+            {section === 'notebooks' && <Notebooks usuario={usuario} />}
+            {section === 'team' && <Team usuario={usuario} />}
+          </ErrorBoundary>
         </main>
       </div>
 
@@ -897,100 +946,7 @@ export default function Shell({
         </Modal>
       )}
 
-      {modalNotificacao && (
-        <Modal titulo="Nova notificação" onClose={() => setModalNotificacao(false)}>
-          <form className="form-grid" onSubmit={criarNotificacao}>
-            <label className="field">
-              <span>Destinatário</span>
-              <select
-                value={notifUsuarioId}
-                onChange={(evento) => setNotifUsuarioId(evento.target.value)}
-              >
-                {usuariosNotificacao.length === 0 && (
-                  <option value="">Nenhum usuário disponível</option>
-                )}
-                {usuariosNotificacao.map((destinatario) => (
-                  <option key={destinatario.id} value={destinatario.id}>
-                    {destinatario.nome_completo} ({destinatario.email})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>Título</span>
-              <input
-                value={notifTitulo}
-                minLength={2}
-                maxLength={150}
-                required
-                onChange={(evento) => setNotifTitulo(evento.target.value)}
-                placeholder="Ex.: Reunião confirmada"
-              />
-            </label>
-
-            <label className="field">
-              <span>Mensagem</span>
-              <textarea
-                rows={3}
-                value={notifMensagem}
-                minLength={2}
-                maxLength={500}
-                required
-                onChange={(evento) => setNotifMensagem(evento.target.value)}
-                placeholder="Texto exibido no sino de notificações"
-              />
-            </label>
-
-            <div className="form-row">
-              <label className="field">
-                <span>Tipo</span>
-                <select
-                  value={notifTipo}
-                  onChange={(evento) =>
-                    setNotifTipo(evento.target.value as TipoNotificacao)
-                  }
-                >
-                  {tiposNotificacao.map((tipo) => (
-                    <option key={tipo} value={tipo}>
-                      {tipo}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field">
-                <span>Link interno (opcional)</span>
-                <input
-                  value={notifLink}
-                  maxLength={255}
-                  onChange={(evento) => setNotifLink(evento.target.value)}
-                  placeholder="Ex.: /agenda"
-                />
-              </label>
-            </div>
-
-            {erroNotificacao && <div className="form-error">{erroNotificacao}</div>}
-
-            <div className="form-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setModalNotificacao(false)}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={salvandoNotificacao}
-              >
-                {salvandoNotificacao ? 'Enviando...' : 'Enviar notificação'}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
+      <Toast />
     </div>
   )
 }

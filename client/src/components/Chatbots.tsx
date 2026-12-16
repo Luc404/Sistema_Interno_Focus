@@ -1,17 +1,13 @@
-/**
- * Chatbots
- *
- * Lista de assistentes de IA e área de conversa. O histórico é carregado por
- * bot e anexado ao estado local; enquanto a resposta volta do backend, uma
- * mensagem temporária (id negativo) mostra a pergunta como "digitando".
- */
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
 import type { ChatMensagem, Chatbot, StatusChatbot, Usuario } from '../api/types'
 import Modal from './Modal'
+import ConfirmModal from './ConfirmModal'
+import Skeleton from './Skeleton'
 import {
   IconBot,
+  IconChevronRight,
   IconDots,
   IconPlus,
   IconRefresh,
@@ -24,24 +20,12 @@ interface ChatbotsProps {
   usuario: Usuario
 }
 
-/**
- * Converte um erro desconhecido em mensagem legível.
- *
- * @param erro Erro capturado em uma requisição.
- * @param padrao Mensagem para falhas de rede.
- * @returns Texto seguro para exibição.
- */
+/** Converte um erro desconhecido em mensagem legível. */
 function mensagemDeErro(erro: unknown, padrao: string): string {
   return erro instanceof ApiError ? erro.message : padrao
 }
 
-/**
- * Rótulo amigável do status do bot.
- * Os valores vêm do enum em inglês e são traduzidos para a interface.
- *
- * @param status Status persistido no chatbot.
- * @returns Rótulo em português.
- */
+/** Rótulo amigável do status do bot. */
 function rotuloStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -55,13 +39,7 @@ function rotuloStatus(status: StatusChatbot): string {
   }
 }
 
-/**
- * Classe da pill de acordo com o status.
- * Cada cor ajuda a identificar rapidamente se o bot está apto a responder.
- *
- * @param status Status persistido no chatbot.
- * @returns Sufixo da classe `pill-*`.
- */
+/** Classe da pill de acordo com o status. */
 function classeStatus(status: StatusChatbot): string {
   switch (status) {
     case 'ACTIVE':
@@ -75,12 +53,7 @@ function classeStatus(status: StatusChatbot): string {
   }
 }
 
-/**
- * Formata a data de criação de um bot.
- *
- * @param iso Data ISO devolvida pela API.
- * @returns Data abreviada em português.
- */
+/** Formata a data de criação de um bot. */
 function formatarData(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -115,6 +88,14 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
   const [salvando, setSalvando] = useState(false)
   const [erroFormulario, setErroFormulario] = useState<string | null>(null)
 
+  // Confirmação de exclusão de chatbot (substitui o window.confirm)
+  const [botExcluindo, setBotExcluindo] = useState<Chatbot | null>(null)
+
+  // Paginação (skip/limit)
+  const LIMITE = 10
+  const [pagina, setPagina] = useState(1)
+  const [total, setTotal] = useState(0)
+
   const ehAdmin = usuario.perfil === 'ADMIN'
   const selecionado = bots.find((bot) => bot.id === selecionadoId) ?? null
 
@@ -122,10 +103,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     selecionadoIdRef.current = selecionadoId
   }, [selecionadoId])
 
-  /**
-   * Carrega a lista de bots. Mantemos a seleção anterior quando ela ainda
-   * existe para não voltar ao primeiro bot após uma edição.
-   */
+  // Carrega a lista de bots (paginada).
   useEffect(() => {
     let ativo = true
 
@@ -134,13 +112,17 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
       setErro(null)
 
       try {
-        const pagina = await api.chatbots.list({ limit: 200 })
+        const paginaAtual = await api.chatbots.list({
+          skip: (pagina - 1) * LIMITE,
+          limit: LIMITE,
+        })
         if (!ativo) return
 
-        setBots(pagina.items)
+        setBots(paginaAtual.items)
+        setTotal(paginaAtual.total)
         setSelecionadoId((atual) => {
-          if (atual && pagina.items.some((bot) => bot.id === atual)) return atual
-          return pagina.items[0]?.id ?? null
+          if (atual && paginaAtual.items.some((bot) => bot.id === atual)) return atual
+          return paginaAtual.items[0]?.id ?? null
         })
       } catch (falha) {
         if (ativo) setErro(mensagemDeErro(falha, 'Não foi possível carregar os chatbots.'))
@@ -153,13 +135,9 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     return () => {
       ativo = false
     }
-  }, [versao])
+  }, [versao, pagina])
 
-  /**
-   * Carrega o histórico do bot selecionado.
-   * O ID temporário é usado apenas enquanto a resposta não chega, para que a
-   * troca rápida de bot não deixe mensagens órfãs na tela.
-   */
+  // Carrega o histórico do bot selecionado.
   useEffect(() => {
     if (!selecionadoId) return
 
@@ -195,13 +173,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }, [mensagens, pensando])
 
-  /**
-   * Envia a mensagem digitada para o bot selecionado.
-   * A mensagem otimista dá feedback imediato e é substituída pela resposta
-   * persistida quando a API retorna; em caso de erro ela é removida.
-   *
-   * @param texto Texto bruto do campo de entrada.
-   */
+  /** Envia a mensagem digitada para o bot selecionado. */
   async function enviar(texto: string) {
     const limpo = texto.trim()
     if (!limpo || !selecionado || pensando || selecionado.status === 'OFFLINE') return
@@ -315,17 +287,30 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
     }
   }
 
-  /** Exclui o bot selecionado. */
+  /** Exclui o bot selecionado após confirmação (modal customizado). */
   async function excluirBot() {
     if (!selecionado || !ehAdmin) return
-    if (!window.confirm(`Excluir o chatbot "${selecionado.nome}"?`)) return
+    setBotExcluindo(selecionado)
+  }
+
+  /** Executa a exclusão confirmada do bot. */
+  async function confirmarExclusaoBot() {
+    if (!botExcluindo) return
 
     try {
-      await api.chatbots.remove(selecionado.id)
+      await api.chatbots.remove(botExcluindo.id)
+      setBotExcluindo(null)
+      setSelecionadoId(null)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErro(mensagemDeErro(falha, 'Não foi possível excluir o bot.'))
+      setBotExcluindo(null)
     }
+  }
+
+  /** Cancela a exclusão do bot. */
+  function cancelarExclusaoBot() {
+    setBotExcluindo(null)
   }
 
   return (
@@ -346,7 +331,16 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
         </div>
 
         <div className="bots-list">
-          {carregandoBots && <div className="empty-inline">Carregando bots...</div>}
+          {carregandoBots &&
+            Array.from({ length: 4 }, (_, indice) => (
+              <div className="bot-row" key={`esqueleto-${indice}`} aria-hidden="true">
+                <Skeleton avatar />
+                <span className="bot-row-body">
+                  <Skeleton largura="media" />
+                  <Skeleton largura="curta" />
+                </span>
+              </div>
+            ))}
           {!carregandoBots && bots.length === 0 && (
             <div className="empty-inline">Nenhum bot cadastrado.</div>
           )}
@@ -370,6 +364,30 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               </button>
             ))}
         </div>
+
+        {total > 0 && (
+          <div className="pagination compact">
+            <button
+              className="btn-ghost sm"
+              disabled={pagina === 1 || carregandoBots}
+              onClick={() => setPagina((atual) => atual - 1)}
+              aria-label="Página anterior"
+            >
+              <IconChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+            </button>
+            <span>
+              {(pagina - 1) * LIMITE + 1}–{Math.min(pagina * LIMITE, total)} de {total}
+            </span>
+            <button
+              className="btn-ghost sm"
+              disabled={pagina * LIMITE >= total || carregandoBots}
+              onClick={() => setPagina((atual) => atual + 1)}
+              aria-label="Próxima página"
+            >
+              <IconChevronRight size={14} />
+            </button>
+          </div>
+        )}
 
         {ehAdmin && (
           <button className="btn-primary bots-create" onClick={abrirNovoBot}>
@@ -449,23 +467,19 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               {!carregandoMensagens &&
                 mensagens.map((mensagem) => {
                   const ehUsuario = mensagem.papel === 'USER'
-                  const ehUsuarioAtual = ehUsuario && mensagem.usuario_id === usuario.id
-                  const nomeUsuario = ehUsuarioAtual
-                    ? usuario.nome_completo
-                    : mensagem.usuario_nome ?? 'Usuário'
-                  const inicialUsuario = nomeUsuario.charAt(0).toUpperCase()
                   return (
                     <div
                       className={`msg ${ehUsuario ? 'user' : 'assistant'}`}
                       key={mensagem.id}
                     >
                       <span className={`msg-avatar ${ehUsuario ? 'user' : 'assistant'}`}>
-                        {ehUsuario ? <b>{inicialUsuario}</b> : <IconBot size={15} />}
+                        {ehUsuario ? (
+                          <b>{usuario.nome_completo.charAt(0).toUpperCase()}</b>
+                        ) : (
+                          <IconBot size={15} />
+                        )}
                       </span>
                       <div className="msg-bubble">
-                        {ehUsuario && (
-                          <span className="msg-author">{ehUsuarioAtual ? 'Você' : nomeUsuario}</span>
-                        )}
                         <p>{mensagem.conteudo}</p>
                         <span className="msg-meta">
                           {new Date(mensagem.criado_em).toLocaleTimeString('pt-BR', {
@@ -499,7 +513,6 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <textarea
                   rows={1}
                   value={input}
-                  maxLength={4000}
                   placeholder={
                     selecionado.status === 'OFFLINE'
                       ? 'Bot offline. Reative-o para enviar mensagens.'
@@ -528,9 +541,7 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                   <b>Shift+Enter</b> para nova linha
                 </span>
                 <span className="muted">
-                  {selecionado.status === 'OFFLINE'
-                    ? 'Bot offline. Mensagens desabilitadas.'
-                    : 'A IA pode cometer erros — verifique informações críticas.'}
+                  A IA pode cometer erros — verifique informações críticas.
                 </span>
               </div>
             </footer>
@@ -549,9 +560,6 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               <input
                 type="text"
                 value={nome}
-                minLength={2}
-                maxLength={120}
-                required
                 onChange={(evento) => setNome(evento.target.value)}
                 placeholder="Ex.: Assistente Financeiro"
               />
@@ -562,7 +570,6 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
               <textarea
                 rows={2}
                 value={descricao}
-                maxLength={500}
                 onChange={(evento) => setDescricao(evento.target.value)}
                 placeholder="Opcional"
               />
@@ -574,9 +581,6 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <input
                   type="text"
                   value={versaoBot}
-                  minLength={1}
-                  maxLength={20}
-                  required
                   onChange={(evento) => setVersaoBot(evento.target.value)}
                   placeholder="v1.0"
                 />
@@ -587,9 +591,6 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
                 <input
                   type="text"
                   value={modelo}
-                  minLength={2}
-                  maxLength={120}
-                  required
                   onChange={(evento) => setModelo(evento.target.value)}
                   placeholder="gpt-4o"
                 />
@@ -625,6 +626,17 @@ export default function Chatbots({ usuario }: ChatbotsProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {botExcluindo && (
+        <ConfirmModal
+          titulo="Excluir chatbot"
+          mensagem={`Tem certeza que deseja excluir o chatbot "${botExcluindo.nome}"? Esta ação não pode ser desfeita.`}
+          tipo="exclusao"
+          textoConfirmar="Excluir"
+          onConfirmar={confirmarExclusaoBot}
+          onCancelar={cancelarExclusaoBot}
+        />
       )}
     </div>
   )
